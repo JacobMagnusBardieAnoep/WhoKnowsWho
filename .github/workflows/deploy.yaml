@@ -72,15 +72,15 @@ jobs:
             -t ${{ env.IMAGE }}:${{ github.sha }} \
             ${{ env.IMAGE }}:${{ steps.source.outputs.sha }}
 
-      # compose.yaml and nginx.conf are the source of truth for the stack, so copy them on every
-      # deploy. Nginx mounts nginx.conf from the same directory.
+      # compose.yaml, nginx.conf and monitoring/ are the source of truth for the stack, so copy
+      # them on every deploy. The containers mount these files from the same directory.
       - name: Copy compose files to the VM
         uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          source: "compose.yaml,nginx.conf,scripts/backup-db.sh,scripts/whoknows-backup.cron"
+          source: "compose.yaml,nginx.conf,scripts/backup-db.sh,scripts/whoknows-backup.cron,monitoring"
           target: /srv/whoknows
 
       # GitHub secrets are the source of truth for the app's .env, so rewrite it on every deploy
@@ -90,11 +90,12 @@ jobs:
         uses: appleboy/ssh-action@v1.2.5
         env:
           SESSION_HASH_KEY: ${{ secrets.SESSION_HASH_KEY }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          envs: SESSION_HASH_KEY
+          envs: SESSION_HASH_KEY,GRAFANA_ADMIN_PASSWORD
           script: |
             set -e
             # New files are readable by the owner only
@@ -108,6 +109,15 @@ jobs:
             # Write to a temp file and swap it in, so .env is never half-written
             printf 'SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\n' "$SESSION_HASH_KEY" > .env.new
             mv .env.new .env
+
+            # Grafana is public, so it must never start with the default admin/admin. Single quotes
+            # stop compose from reading $ in the password, so the password can't contain a '.
+            # Grafana only reads it on its first start; after that it lives in the grafana-data
+            # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
+            test -n "$GRAFANA_ADMIN_PASSWORD"
+            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
+            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
+            mv grafana.env.new grafana.env
 
       # The database lives in /srv/whoknows/data on the VM (bind mount) and the secrets in
       # /srv/whoknows/.env, so replacing the container keeps all data and sessions.
@@ -138,10 +148,10 @@ jobs:
 
             # Validate nginx.conf in a throwaway container BEFORE compose touches anything. If
             # this deploy recreates nginx (e.g. a new image tag), an invalid config would leave
-            # the new container restart-looping and port 80 down. --add-host stands in for the
-            # "app" upstream, which nginx -t must resolve but which may not be running yet.
+            # the new container restart-looping and port 80 down. --add-host stands in for the "app"
+            # and "grafana" upstreams, which nginx -t must resolve but which may not be running yet.
             nginx_image=$(docker compose config --images | grep nginx)
-            docker run --rm --add-host app:127.0.0.1 \
+            docker run --rm --add-host app:127.0.0.1 --add-host grafana:127.0.0.1 \
               -v /srv/whoknows/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z \
               -v /etc/letsencrypt:/etc/letsencrypt:ro \
               "$nginx_image" nginx -t
