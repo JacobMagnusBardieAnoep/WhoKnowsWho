@@ -5,7 +5,9 @@ The app counts a few things in memory and serves the current totals at `/metrics
 ## Where the endpoints are
 
 - `GET /health` on the site's port (8080). Returns `200 {"status":"ok"}` when the app runs and the database answers, and `503` when the database doesn't. It is public, so Postman or an uptime check can use it.
-- `GET /metrics` on its own port, `9091` (set with `METRICS_ADDR`). `compose.yaml` publishes 8080 to the internet for the simulator but does not publish 9091, so only containers on the same Docker network can reach it. That keeps the metrics private without depending on nginx, which port 8080 bypasses.
+- `GET /metrics` at https://whoknows.swag.dk/metrics. It is public, so anyone can see the stats from the simulated traffic, and a Prometheus on another machine (#131) can scrape the same URL. The app serves it on its own port, `9091` (set with `METRICS_ADDR`), which `compose.yaml` does not publish. nginx forwards only the `/metrics` path to `app:9091`, so nothing else on that port is reachable from outside.
+
+The metrics hold counts and timings only, no search terms, usernames or IP addresses, so we chose to make them public. Requests to `/metrics` go straight to the metrics port, so reading them doesn't count as site traffic.
 
 ## What we measure and why
 
