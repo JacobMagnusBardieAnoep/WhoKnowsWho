@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  # Loads every dashboard JSON in monitoring/grafana/dashboards. The admin can edit in the UI,
+  # but the file can overwrite those edits: export the JSON and commit it to keep them.
+  - name: whoknows
+    folder: ""
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/dashboards

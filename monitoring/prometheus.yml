@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # The app serves /metrics on its internal port 9091 (see backend/metrics.go). "app" is the
+  # compose service name, so this works the same locally and on the VM.
+  - job_name: whoknows
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["app:9091"]
