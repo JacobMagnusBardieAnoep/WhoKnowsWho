@@ -630,7 +630,7 @@ func main() {
 	cookieSecure = os.Getenv("COOKIE_SECURE") == "true"
 
 	// Initialize the database connection and ensure the schema is applied.
-	// The db variable is a global handle to the SQLite database, which is used by the API handlers to perform queries and updates.
+	// The db variable is a global handle to the PostgreSQL database, which is used by the API handlers to perform queries and updates.
 	db = initDB()
 	// defer meaning: ensures that the database connection is closed when the main function exits, preventing resource leaks.
 	defer func() {

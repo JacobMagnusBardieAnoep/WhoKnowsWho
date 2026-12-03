@@ -10,8 +10,8 @@ import (
 )
 
 // TestAuthFlow walks through what a real user does: register, log in, log out. It sends real
-// HTTP requests to the app's router (newMux) running on a throwaway server, with an in-memory
-// database, and a cookie jar that keeps the session cookie between requests like a browser.
+// HTTP requests to the app's router (newMux) running on a throwaway server, with a throwaway
+// database schema, and a cookie jar that keeps the session cookie between requests like a browser.
 func TestAuthFlow(t *testing.T) {
 	newTestDB(t)
 

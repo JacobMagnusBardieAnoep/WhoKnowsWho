@@ -149,7 +149,7 @@ func assertRegisteredAndLoggedIn(t *testing.T, conn *sql.DB, response *httptest.
 	}
 
 	var passwordHash string
-	if err := conn.QueryRowContext(t.Context(), "SELECT password FROM users WHERE username = ?", fields["username"]).Scan(&passwordHash); err != nil {
+	if err := conn.QueryRowContext(t.Context(), "SELECT password FROM users WHERE username = $1", fields["username"]).Scan(&passwordHash); err != nil {
 		t.Fatalf("query registered user: %v", err)
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(fields["password"])); err != nil {
