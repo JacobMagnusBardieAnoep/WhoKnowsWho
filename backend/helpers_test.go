@@ -1,12 +1,18 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,13 +28,56 @@ func useTestSessionKey(t *testing.T) {
 	t.Cleanup(func() { sessionKey = previousKey })
 }
 
+// localTestDatabaseURL is the database of the local Supabase stack (`supabase start`). Tests use
+// it unless TEST_DATABASE_URL points somewhere else, as it does in CI.
+const localTestDatabaseURL = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+
+// migrationsDir holds the SQL migrations that define the tables in every environment.
+const migrationsDir = "../supabase/migrations"
+
+// newTestDB gives one test an empty database with the app's tables, and points the global db at
+// it. Every test gets its own PostgreSQL schema (a namespace inside the database), created from the
+// same migration files as production and dropped afterwards. So tests never see each other's rows,
+// and the data in the public schema, which `go run .` uses, is never touched.
 func newTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	conn, err := sql.Open("sqlite", ":memory:")
+	baseURL := os.Getenv("TEST_DATABASE_URL")
+	if baseURL == "" {
+		baseURL = localTestDatabaseURL
+	}
+
+	admin, err := sql.Open("pgx", baseURL)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
-	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		if err := admin.Close(); err != nil {
+			t.Errorf("close admin connection: %v", err)
+		}
+	})
+	if err := admin.PingContext(t.Context()); err != nil {
+		t.Fatalf("connect to test database: %v\nStart it with `supabase start`, or set TEST_DATABASE_URL", err)
+	}
+
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatalf("random schema name: %v", err)
+	}
+	schemaName := "test_" + hex.EncodeToString(suffix)
+	if _, err := admin.ExecContext(t.Context(), "CREATE SCHEMA "+schemaName); err != nil {
+		t.Fatalf("create test schema: %v", err)
+	}
+	t.Cleanup(func() {
+		// t.Context() is already cancelled during cleanup
+		if _, err := admin.ExecContext(context.Background(), "DROP SCHEMA "+schemaName+" CASCADE"); err != nil {
+			t.Errorf("drop test schema: %v", err)
+		}
+	})
+
+	conn, err := sql.Open("pgx", withSearchPath(t, baseURL, schemaName))
+	if err != nil {
+		t.Fatalf("open test schema: %v", err)
+	}
 	previousDB := db
 	db = conn
 	t.Cleanup(func() {
@@ -37,10 +86,42 @@ func newTestDB(t *testing.T) *sql.DB {
 			t.Errorf("close test database: %v", err)
 		}
 	})
-	if _, err := conn.ExecContext(t.Context(), schema); err != nil {
-		t.Fatalf("create test schema: %v", err)
-	}
+	applyMigrations(t, conn)
 	return conn
+}
+
+// withSearchPath adds search_path to a postgres:// URL, so every connection made from it creates
+// and finds unqualified tables (users, pages) in the given schema instead of public.
+func withSearchPath(t *testing.T, databaseURL, schemaName string) string {
+	t.Helper()
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatalf("TEST_DATABASE_URL must be a postgresql:// URL: %v", err)
+	}
+	q := u.Query()
+	q.Set("search_path", schemaName)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// applyMigrations runs every migration file in name order, which is the order the Supabase CLI
+// applies them in, because each name starts with a timestamp.
+func applyMigrations(t *testing.T, conn *sql.DB) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(migrationsDir, "*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no migrations found in %s: %v", migrationsDir, err)
+	}
+	slices.Sort(files)
+	for _, f := range files {
+		sqlText, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read migration: %v", err)
+		}
+		if _, err := conn.ExecContext(t.Context(), string(sqlText)); err != nil {
+			t.Fatalf("apply migration %s: %v", filepath.Base(f), err)
+		}
+	}
 }
 
 // testSite is the app running on a throwaway server, with a cookie jar that keeps the session

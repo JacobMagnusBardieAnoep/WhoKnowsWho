@@ -9,91 +9,50 @@ import (
 	"log"
 	"os"
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver.
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" PostgreSQL driver for database/sql
 )
-
-// checks for provided path, if any, return it. if not, return local path "whoknows.db"
-func dbPath() string {
-	if p := os.Getenv("DB_PATH"); p != "" {
-		return p
-	}
-	return "whoknows.db"
-}
 
 // db is the shared database handle, initialized by initDB() at startup.
 var db *sql.DB
 
-// schema defines the tables the app expects to exist. It is applied on every
-// startup with CREATE TABLE IF NOT EXISTS, so it is safe to run repeatedly and
-// requires no separate migration step for this stage of the project.
-const schema = `
-CREATE TABLE IF NOT EXISTS users (
-	id       INTEGER PRIMARY KEY AUTOINCREMENT,
-	username TEXT NOT NULL UNIQUE,
-	email    TEXT NOT NULL UNIQUE,
-	password TEXT NOT NULL,
-	-- 1 when the user must choose a new password before using the site (e.g. after a data breach)
-	must_change_password INTEGER NOT NULL DEFAULT 0
-);
+// maxOpenConns caps the connections the app holds open. Supabase's connection pooler only allows
+// a limited number per project, so the app must not open one per concurrent request.
+const maxOpenConns = 10
 
-CREATE TABLE IF NOT EXISTS pages (
-	id       INTEGER PRIMARY KEY AUTOINCREMENT,
-	title    TEXT NOT NULL UNIQUE,
-	url      TEXT NOT NULL UNIQUE,
-	content  TEXT NOT NULL,
-	language TEXT NOT NULL DEFAULT 'en'
-);
-`
+// The tables are not created here. They are defined by the SQL migrations in
+// supabase/migrations/, which the Supabase CLI applies: `supabase start` / `supabase db reset`
+// locally, `supabase db push --remote` for production. The app only expects them to exist.
 
-// migrateSchema brings a database that already exists up to date with schema. CREATE TABLE IF
-// NOT EXISTS never changes a table that exists, so every column added to schema later has to be
-// added here too. Each step checks first, so it is safe to run on every startup. This is a
-// stopgap until the project uses a real migration tool.
-func migrateSchema(ctx context.Context, conn *sql.DB) error {
-	var found int
-	err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'must_change_password'`).Scan(&found)
-	if err != nil {
-		return err
-	}
-	if found > 0 {
-		return nil
-	}
-	_, err = conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`)
-	return err
-}
-
-// initDB opens (creating if necessary) the SQLite database file at dbPath and
-// ensures the expected tables exist. It is called once from main() before the
-// server starts handling requests.
+// initDB connects to the PostgreSQL database in DATABASE_URL and loads the seed pages. It is
+// called once from main() before the server starts handling requests.
 
 // Go doesn't use try/catch, instead it uses if err != nil to check for errors.
 // := initialize both conn and err, so they are available in the if block.
 // If err is not nil, it logs a fatal error and exits the program.
 // This ensures that the database connection is established successfully before proceeding.
 func initDB() *sql.DB {
-	path := dbPath()
-	conn, err := sql.Open("sqlite", path)
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		log.Fatal("DATABASE_URL is not set. For local development run `supabase start` and put " +
+			"DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres in backend/.env")
+	}
+
+	conn, err := sql.Open("pgx", dsn)
 	if err != nil { // function returns nil for its error if it succeeds.
-		log.Fatalf("failed to open database %q: %v", path, err)
+		log.Fatalf("failed to open database: %v", err)
 	}
+	conn.SetMaxOpenConns(maxOpenConns)
 
+	// The error never includes the password, so it is safe to log
 	if err := conn.Ping(); err != nil {
-		log.Fatalf("failed to connect to database %q: %v", path, err)
-	}
-
-	if _, err := conn.Exec(schema); err != nil {
-		log.Fatalf("failed to apply schema to %q: %v", path, err)
-	}
-
-	if err := migrateSchema(context.Background(), conn); err != nil {
-		log.Fatalf("failed to migrate schema of %q: %v", path, err)
+		log.Fatalf("failed to connect to database: %v", err)
 	}
 
 	if err := seedPages(context.Background(), conn); err != nil {
-		log.Fatalf("failed to seed pages into %q: %v", path, err)
+		log.Fatalf("failed to seed pages (have the migrations been applied?): %v", err)
 	}
 
-	fmt.Printf("Database ready at %s\n", path)
+	fmt.Println("Database ready")
 	return conn
 }
 
@@ -112,7 +71,7 @@ type seedPage struct {
 	Content  string `json:"content"`
 }
 
-// seedPages inserts the legacy pages. INSERT OR IGNORE skips pages whose title or url
+// seedPages inserts the legacy pages. ON CONFLICT DO NOTHING skips pages whose title or url
 // already exists, so it is safe to run on every startup.
 func seedPages(ctx context.Context, conn *sql.DB) error {
 	var pages []seedPage
@@ -120,7 +79,7 @@ func seedPages(ctx context.Context, conn *sql.DB) error {
 		return fmt.Errorf("parse seed pages: %w", err)
 	}
 
-	// One transaction, so the pages are written together instead of one disk write each
+	// One transaction, so the pages are written together instead of one commit each
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -129,7 +88,7 @@ func seedPages(ctx context.Context, conn *sql.DB) error {
 
 	for _, p := range pages {
 		_, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO pages (title, url, content, language) VALUES (?, ?, ?, ?)`,
+			`INSERT INTO pages (title, url, content, language) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
 			p.Title, p.URL, p.Content, p.Language,
 		)
 		if err != nil {

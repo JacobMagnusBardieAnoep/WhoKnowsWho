@@ -1,7 +1,5 @@
 // @ts-check
 const crypto = require('node:crypto');
-const os = require('node:os');
-const path = require('node:path');
 const { defineConfig, devices } = require('@playwright/test');
 
 module.exports = defineConfig({
@@ -33,7 +31,6 @@ module.exports = defineConfig({
     env: {
       ...process.env,
       SESSION_HASH_KEY: crypto.randomBytes(32).toString('base64'),
-      DB_PATH: path.join(os.tmpdir(), 'whoknows-e2e.db'),
     },
   },
 });

@@ -10,8 +10,8 @@ import (
 )
 
 // TestAuthFlow walks through what a real user does: register, log in, log out. It sends real
-// HTTP requests to the app's router (newMux) running on a throwaway server, with an in-memory
-// database, and a cookie jar that keeps the session cookie between requests like a browser.
+// HTTP requests to the app's router (newMux) running on a throwaway server, with a throwaway
+// database schema, and a cookie jar that keeps the session cookie between requests like a browser.
 func TestAuthFlow(t *testing.T) {
 	newTestDB(t)
 
@@ -173,5 +173,15 @@ func TestSeedPagesSearchable(t *testing.T) {
 	page := newTestSite(t).page(t, "/?q=javascript")
 	if !strings.Contains(page, `class="search-result-title"`) || !strings.Contains(page, ">JavaScript</a>") {
 		t.Error(`searching "javascript" does not show the JavaScript page`)
+	}
+
+	// Pressing Search with an empty box (?q=) lists every page, up to the result cap
+	site := newTestSite(t)
+	if got := strings.Count(site.page(t, "/?q="), `class="search-result-title"`); got != min(count, maxSearchResults) {
+		t.Errorf("empty search shows %d results, want %d", got, min(count, maxSearchResults))
+	}
+	// A plain visit to the frontpage, before any search, shows no results
+	if strings.Contains(site.page(t, "/"), `class="search-result-title"`) {
+		t.Error("frontpage shows results before anything was searched")
 	}
 }

@@ -98,10 +98,11 @@ func serveRootPage(w http.ResponseWriter, r *http.Request) {
 		language = "en"
 	}
 
-	// Only hit the database when there's actually something to search for,
-	// matching the legacy behaviour (empty query -> empty results, no lookup).
+	// Only hit the database once the user has pressed Search (the URL has a q parameter).
+	// An empty search (?q=) lists every page, because the empty pattern matches all of them;
+	// a plain visit to / with no q parameter shows no results.
 	var results []SearchResult
-	if query != "" {
+	if r.URL.Query().Has("q") {
 		var err error
 		results, err = searchPages(r.Context(), query, language)
 		if err != nil {
@@ -630,7 +631,7 @@ func main() {
 	cookieSecure = os.Getenv("COOKIE_SECURE") == "true"
 
 	// Initialize the database connection and ensure the schema is applied.
-	// The db variable is a global handle to the SQLite database, which is used by the API handlers to perform queries and updates.
+	// The db variable is a global handle to the PostgreSQL database, which is used by the API handlers to perform queries and updates.
 	db = initDB()
 	// defer meaning: ensures that the database connection is closed when the main function exits, preventing resource leaks.
 	defer func() {
