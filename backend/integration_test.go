@@ -174,4 +174,14 @@ func TestSeedPagesSearchable(t *testing.T) {
 	if !strings.Contains(page, `class="search-result-title"`) || !strings.Contains(page, ">JavaScript</a>") {
 		t.Error(`searching "javascript" does not show the JavaScript page`)
 	}
+
+	// Pressing Search with an empty box (?q=) lists every page, up to the result cap
+	site := newTestSite(t)
+	if got := strings.Count(site.page(t, "/?q="), `class="search-result-title"`); got != min(count, maxSearchResults) {
+		t.Errorf("empty search shows %d results, want %d", got, min(count, maxSearchResults))
+	}
+	// A plain visit to the frontpage, before any search, shows no results
+	if strings.Contains(site.page(t, "/"), `class="search-result-title"`) {
+		t.Error("frontpage shows results before anything was searched")
+	}
 }
