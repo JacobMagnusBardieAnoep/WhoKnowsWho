@@ -6,23 +6,34 @@ import (
 	"testing"
 )
 
-func TestEscapeLikePattern(t *testing.T) {
+func TestCleanQuery(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
 		want  string
 	}{
-		{name: "plain text", input: "go", want: "go"},
-		{name: "percent", input: "50%", want: `50\%`},
-		{name: "underscore", input: "snake_case", want: `snake\_case`},
-		{name: "backslash", input: `C:\temp`, want: `C:\\temp`},
-		{name: "all three", input: `%_\`, want: `\%\_\\`},
-		{name: "empty", input: "", want: ""},
+		{name: "plain text", input: "go language", want: "go language"},
+		{name: "surrounding spaces", input: "  go  ", want: "go"},
+		{name: "only spaces", input: "   ", want: ""},
+		{name: "NUL byte", input: "g\x00o", want: "go"},
+		{name: "invalid UTF-8", input: "go\xff\xfe", want: "go"},
+		{name: "non-ASCII is kept", input: "blåbærgrød", want: "blåbærgrød"},
+		{name: "cut at the limit", input: strings.Repeat("æ", maxQueryLen+5), want: strings.Repeat("æ", maxQueryLen)},
+		{
+			name:  "cut does not leave half a word",
+			input: strings.Repeat("a", maxQueryLen-3) + " language",
+			want:  strings.Repeat("a", maxQueryLen-3),
+		},
+		{
+			name:  "cut between two words keeps the last one",
+			input: strings.Repeat("a", maxQueryLen-3) + " go more",
+			want:  strings.Repeat("a", maxQueryLen-3) + " go",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := escapeLikePattern(tt.input); got != tt.want {
-				t.Errorf("escapeLikePattern(%q) = %q, want %q", tt.input, got, tt.want)
+			if got := cleanQuery(tt.input); got != tt.want {
+				t.Errorf("cleanQuery(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}
@@ -31,7 +42,10 @@ func TestEscapeLikePattern(t *testing.T) {
 func TestSearchPages(t *testing.T) {
 	conn := newTestDB(t)
 
+	// "Build tools" is added first and only mentions go in its text, so a search for "go" shows
+	// whether the title match in "Go language" is ranked above it
 	pages := []struct{ title, url, content, language string }{
+		{"Build tools", "https://example.com/build", "Make runs the go command", "en"},
 		{"Go language", "https://example.com/go", "Go is a compiled language", "en"},
 		{"Sales report", "https://example.com/sales", "Sales grew 50% last year", "en"},
 		{"User count", "https://example.com/users", "There were 500 users", "en"},
@@ -55,10 +69,31 @@ func TestSearchPages(t *testing.T) {
 		{name: "matches title", q: "Go language", language: "en", wantTitles: []string{"Go language"}},
 		{name: "matches content", q: "compiled", language: "en", wantTitles: []string{"Go language"}},
 		{name: "case insensitive", q: "COMPILED", language: "en", wantTitles: []string{"Go language"}},
+		{name: "other form of the word", q: "languages", language: "en", wantTitles: []string{"Go language"}},
+		{name: "part of a word does not match", q: "lang", language: "en", wantTitles: []string{}},
+		{name: "title match ranks first", q: "go", language: "en", wantTitles: []string{"Go language", "Build tools"}},
+		{name: "all words must match", q: "go sales", language: "en", wantTitles: []string{}},
+		{name: "or gives either word", q: "sales or users", language: "en", wantTitles: []string{"Sales report", "User count"}},
+		{name: "minus excludes a word", q: "go -compiled", language: "en", wantTitles: []string{"Build tools"}},
+		{name: "quoted words must follow each other", q: `"compiled language"`, language: "en", wantTitles: []string{"Go language"}},
+		{name: "quoted words in another order", q: `"language compiled"`, language: "en", wantTitles: []string{}},
 		{name: "percent is literal", q: "50%", language: "en", wantTitles: []string{"Sales report"}},
+		{name: "odd input is not an error", q: `"go ( & | !`, language: "en", wantTitles: []string{"Go language", "Build tools"}},
+		{name: "only stop words", q: "the", language: "en", wantTitles: []string{}},
+		{name: "NUL byte is dropped", q: "com\x00piled", language: "en", wantTitles: []string{"Go language"}},
+		{name: "invalid UTF-8 is dropped", q: "compiled\xff", language: "en", wantTitles: []string{"Go language"}},
+		{
+			name: "very long query is cut, not an error", q: strings.Repeat("go ", 20000), language: "en",
+			wantTitles: []string{"Go language", "Build tools"},
+		},
 		{name: "filters by language", q: "sprog", language: "da", wantTitles: []string{"Go sprog"}},
+		{name: "danish word forms", q: "sproget", language: "da", wantTitles: []string{"Go sprog"}},
 		{name: "other language not returned", q: "sprog", language: "en", wantTitles: []string{}},
 		{name: "no match", q: "zzz", language: "en", wantTitles: []string{}},
+		{
+			name: "empty query lists the pages in the order they were added", q: "", language: "en",
+			wantTitles: []string{"Build tools", "Go language", "Sales report", "User count"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,7 +125,7 @@ func TestSearchPagesTruncatesDescription(t *testing.T) {
 		t.Fatalf("seed long page: %v", err)
 	}
 
-	results, err := searchPages(t.Context(), "aaa", "en")
+	results, err := searchPages(t.Context(), "long", "en")
 	if err != nil {
 		t.Fatalf("searchPages: %v", err)
 	}
