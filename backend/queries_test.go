@@ -39,6 +39,32 @@ func TestCleanQuery(t *testing.T) {
 	}
 }
 
+func TestPrefixQuery(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "one word", input: "lang", want: "lang:*"},
+		{name: "two words", input: "comp lang", want: "comp:* & lang:*"},
+		{name: "non-ASCII letters and digits", input: "blåbær 42", want: "blåbær:* & 42:*"},
+		{name: "quotes", input: `"go"`, want: ""},
+		{name: "minus", input: "java -applet", want: ""},
+		{name: "or", input: "java OR python", want: ""},
+		{name: "tsquery syntax", input: "a & b | !c", want: ""},
+		{name: "punctuation", input: "50%", want: ""},
+		{name: "very long word", input: strings.Repeat("a", maxPrefixLen+1), want: ""},
+		{name: "empty", input: "", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := prefixQuery(tt.input); got != tt.want {
+				t.Errorf("prefixQuery(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSearchPages(t *testing.T) {
 	conn := newTestDB(t)
 
@@ -46,6 +72,7 @@ func TestSearchPages(t *testing.T) {
 	// whether the title match in "Go language" is ranked above it
 	pages := []struct{ title, url, content, language string }{
 		{"Build tools", "https://example.com/build", "Make runs the go command", "en"},
+		{"Cooking", "https://example.com/cooking", "Good food takes time", "en"},
 		{"Go language", "https://example.com/go", "Go is a compiled language", "en"},
 		{"Sales report", "https://example.com/sales", "Sales grew 50% last year", "en"},
 		{"User count", "https://example.com/users", "There were 500 users", "en"},
@@ -70,8 +97,15 @@ func TestSearchPages(t *testing.T) {
 		{name: "matches content", q: "compiled", language: "en", wantTitles: []string{"Go language"}},
 		{name: "case insensitive", q: "COMPILED", language: "en", wantTitles: []string{"Go language"}},
 		{name: "other form of the word", q: "languages", language: "en", wantTitles: []string{"Go language"}},
-		{name: "part of a word does not match", q: "lang", language: "en", wantTitles: []string{}},
-		{name: "title match ranks first", q: "go", language: "en", wantTitles: []string{"Go language", "Build tools"}},
+		{name: "start of a word, when no page has the word", q: "lang", language: "en", wantTitles: []string{"Go language"}},
+		{name: "start of two words", q: "comp lang", language: "en", wantTitles: []string{"Go language"}},
+		{name: "a whole word is not widened to words starting with it", q: "go", language: "en", wantTitles: []string{"Go language", "Build tools"}},
+		{name: "start of a word that only one page has", q: "goo", language: "en", wantTitles: []string{"Cooking"}},
+		{name: "middle of a word does not match", q: "anguage", language: "en", wantTitles: []string{}},
+		{name: "quotes are not tried as the start of a word", q: `"lang"`, language: "en", wantTitles: []string{}},
+		{name: "minus is not tried as the start of a word", q: "lang -zzz", language: "en", wantTitles: []string{}},
+		{name: "or is not tried as the start of a word", q: "lang or zzz", language: "en", wantTitles: []string{}},
+		{name: "title match ranks first", q: "command or go", language: "en", wantTitles: []string{"Go language", "Build tools"}},
 		{name: "all words must match", q: "go sales", language: "en", wantTitles: []string{}},
 		{name: "or gives either word", q: "sales or users", language: "en", wantTitles: []string{"Sales report", "User count"}},
 		{name: "minus excludes a word", q: "go -compiled", language: "en", wantTitles: []string{"Build tools"}},
@@ -88,11 +122,12 @@ func TestSearchPages(t *testing.T) {
 		},
 		{name: "filters by language", q: "sprog", language: "da", wantTitles: []string{"Go sprog"}},
 		{name: "danish word forms", q: "sproget", language: "da", wantTitles: []string{"Go sprog"}},
+		{name: "start of a danish word", q: "spr", language: "da", wantTitles: []string{"Go sprog"}},
 		{name: "other language not returned", q: "sprog", language: "en", wantTitles: []string{}},
 		{name: "no match", q: "zzz", language: "en", wantTitles: []string{}},
 		{
 			name: "empty query lists the pages in the order they were added", q: "", language: "en",
-			wantTitles: []string{"Build tools", "Go language", "Sales report", "User count"},
+			wantTitles: []string{"Build tools", "Cooking", "Go language", "Sales report", "User count"},
 		},
 	}
 	for _, tt := range tests {

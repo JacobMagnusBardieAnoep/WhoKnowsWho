@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -77,6 +78,7 @@ const (
 	maxSearchResults  = 50   // hard cap until real pagination exists
 	descriptionMaxLen = 200  // characters of content shown as a preview
 	maxQueryLen       = 1000 // characters of a search that are used; the rest is cut off
+	maxPrefixLen      = 64   // longer "words" are not tried as the start of a word
 )
 
 // searchConfig returns the PostgreSQL text search configuration for a page language. It decides
@@ -111,39 +113,82 @@ func cleanQuery(q string) string {
 // It uses PostgreSQL full-text search: the words of every page are stored in normalised form in
 // pages.search_vector, with a GIN index from each word to its pages, so a search looks the
 // words up instead of reading every page. Matching is on whole words and their stem ("languages"
-// finds "language"), not on parts of a word ("lang" finds nothing).
+// finds "language"). When no page has the words, they are tried as the start of a word ("lang").
 //
 // websearch_to_tsquery reads q like a search engine does and never fails on odd input: all
 // words must match, "quoted words" must follow each other, `or` gives either word and -word
 // excludes a word.
-func searchPages(ctx context.Context, q, language string) (results []SearchResult, err error) {
-	results = []SearchResult{}
-
+func searchPages(ctx context.Context, q, language string) ([]SearchResult, error) {
 	q = cleanQuery(q)
-	var rows *sql.Rows
 	if q == "" {
 		// Nothing to match on (the frontpage's Search button with an empty box): list the
 		// pages in the order they were added
-		rows, err = db.QueryContext(ctx,
+		return queryPages(ctx,
 			`SELECT title, url, substr(content, 1, $1) FROM pages
 			 WHERE language = $2
 			 ORDER BY id
 			 LIMIT $3`,
 			descriptionMaxLen, language, maxSearchResults,
 		)
-	} else {
-		rows, err = db.QueryContext(ctx,
-			// ts_rank scores a page by how often the words occur, and a word in the title
-			// (weight A) counts more than one in the text (weight B). id breaks ties, so the
-			// order is stable.
-			`SELECT title, url, substr(content, 1, $1)
-			 FROM pages, websearch_to_tsquery($2::regconfig, $3) AS query
-			 WHERE language = $4 AND search_vector @@ query
-			 ORDER BY ts_rank(search_vector, query) DESC, id
-			 LIMIT $5`,
-			descriptionMaxLen, searchConfig(language), q, language, maxSearchResults,
-		)
 	}
+
+	// ts_rank scores a page by how often the words occur, and a word in the title (weight A)
+	// counts more than one in the text (weight B). id breaks ties, so the order is stable.
+	results, err := queryPages(ctx,
+		`SELECT title, url, substr(content, 1, $1)
+		 FROM pages, websearch_to_tsquery($2::regconfig, $3) AS query
+		 WHERE language = $4 AND search_vector @@ query
+		 ORDER BY ts_rank(search_vector, query) DESC, id
+		 LIMIT $5`,
+		descriptionMaxLen, searchConfig(language), q, language, maxSearchResults,
+	)
+	if err != nil || len(results) > 0 {
+		return results, err
+	}
+
+	// No page has these words. Try them as the start of a word, so that "lang" finds
+	// "language". Only as a second attempt: done for every search, "go" would also return the
+	// pages with "good" and "google" in them.
+	prefixes := prefixQuery(q)
+	if prefixes == "" {
+		return results, nil
+	}
+	return queryPages(ctx,
+		`SELECT title, url, substr(content, 1, $1)
+		 FROM pages, to_tsquery($2::regconfig, $3) AS query
+		 WHERE language = $4 AND search_vector @@ query
+		 ORDER BY ts_rank(search_vector, query) DESC, id
+		 LIMIT $5`,
+		descriptionMaxLen, searchConfig(language), prefixes, language, maxSearchResults,
+	)
+}
+
+// prefixQuery turns "comp lang" into "comp:* & lang:*", a to_tsquery that matches pages with a
+// word starting with each of the typed words. It returns "" when the search should not be
+// tried that way: when it uses quotes, a minus or `or`, which mean something else than "starts
+// with", or has other characters that to_tsquery would read as syntax.
+func prefixQuery(q string) string {
+	words := strings.Fields(q)
+	for i, word := range words {
+		if strings.EqualFold(word, "or") || utf8.RuneCountInString(word) > maxPrefixLen {
+			return ""
+		}
+		for _, r := range word {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				return ""
+			}
+		}
+		words[i] = word + ":*"
+	}
+	return strings.Join(words, " & ")
+}
+
+// queryPages runs a query that selects title, url and description, and returns the rows. The
+// result is never nil, so that it encodes to JSON as [] and not as null.
+func queryPages(ctx context.Context, query string, args ...any) (results []SearchResult, err error) {
+	results = []SearchResult{}
+
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

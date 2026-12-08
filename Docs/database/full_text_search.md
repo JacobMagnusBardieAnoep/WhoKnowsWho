@@ -31,7 +31,8 @@ characters, with NUL bytes and invalid UTF-8 removed, because PostgreSQL rejects
 
 | | `ILIKE` (before) | Full-text search (now) |
 |---|---|---|
-| Part of a word (`lang`) | Finds "language" | Finds nothing: whole words only |
+| Start of a word (`lang`) | Finds "language" | Finds it, but only when no page has the word `lang` itself |
+| Middle or end of a word (`script`) | Finds "JavaScript" | Does not find it |
 | Other form of the word (`languages`) | Does not find "language" | Finds it, through the stem |
 | Several words (`functional programming`) | Only pages with exactly that text | Pages that have both words, anywhere |
 | Exact wording | Always | With quotes: `"functional programming"` |
@@ -40,8 +41,13 @@ characters, with NUL bytes and invalid UTF-8 removed, because PostgreSQL rejects
 | Order of the results | The order the pages were added | Best match first |
 | Empty search box | Lists the pages | Lists the pages (unchanged) |
 
-Searching for part of a word is what gets lost. If it is missed, the options are prefix
-matching (`lang:*`) or a trigram index (`pg_trgm`), which makes `ILIKE` itself fast.
+The start of a word is a second attempt, made only when the first one finds nothing: the typed
+words are then searched as `lang:*`, "a word starting with lang". Doing that for every search
+would make results worse, because `go` would also return every page with "good" or "google" in
+it. The second attempt is skipped when the search uses quotes, a minus or `or`.
+
+What gets lost is finding the middle or the end of a word. If that is missed, a trigram index
+(`pg_trgm`) is the way to make `ILIKE` itself fast.
 
 ## Timings
 
@@ -54,7 +60,7 @@ word against `/api/search`:
 | `javascript` | 15.4 ms | 3.4 ms |
 | `java` | 15.7 ms | 6.0 ms |
 | `language` | 16.0 ms | 3.9 ms |
-| a word that is not there | 15.7 ms | 3.6 ms |
+| a word that is not there | 15.7 ms | 3.6 ms (first attempt only) |
 
 In the database alone (`EXPLAIN ANALYZE`, search word `javascript`): 15.6 ms before, 2.0 ms
 after.
