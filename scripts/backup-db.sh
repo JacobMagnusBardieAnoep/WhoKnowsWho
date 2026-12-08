@@ -4,9 +4,13 @@
 #
 # Usage: backup-db.sh [backup-dir] [compose-dir]
 #
-# Restore a backup into the live database (stop the app first, it replaces all data):
+# Restore a backup into the live database (stop the app first, it replaces all data). Drop
+# schema_migrations before and run migrate after, so the list of applied migrations matches the
+# restored tables (Docs/database/postgres_migration.md explains why):
+#   docker compose exec -T db psql -U postgres -c "DROP TABLE IF EXISTS schema_migrations"
 #   sudo cat whoknows-<timestamp>.dump | docker compose exec -T db pg_restore -h 127.0.0.1 \
 #     -U postgres --clean --if-exists --no-owner --dbname postgres
+#   docker compose run --rm migrate
 set -euo pipefail
 # Backups contain password hashes: readable by the owner only
 umask 077

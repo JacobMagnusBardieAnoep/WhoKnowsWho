@@ -19,9 +19,9 @@ var db *sql.DB
 // app must not open one per concurrent request.
 const maxOpenConns = 10
 
-// The tables are not created here. They are defined by the SQL migrations in
-// migrations/, which the compose db service runs the first time it starts with an empty
-// volume. The app only expects them to exist.
+// The tables are not created here. They are defined by the SQL migrations in migrations/,
+// which the compose migrate service applies before the app starts. The app only expects them
+// to exist.
 
 // initDB connects to the PostgreSQL database in DATABASE_URL and loads the seed pages. It is
 // called once from main() before the server starts handling requests.
@@ -33,7 +33,7 @@ const maxOpenConns = 10
 func initDB() *sql.DB {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		log.Fatal("DATABASE_URL is not set. For local development run `docker compose up -d db` and put " +
+		log.Fatal("DATABASE_URL is not set. For local development run `docker compose up migrate` and put " +
 			"DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable in backend/.env")
 	}
 
