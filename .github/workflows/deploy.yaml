@@ -9,6 +9,10 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+# No token permissions by default. Each job below asks only for what it needs, and a job added
+# later without its own permissions block gets none.
+permissions: {}
+
 env:
   # ghcr.io requires a lowercase image name
   IMAGE: ghcr.io/jacobmagnusbardieanoep/whoknows
@@ -44,14 +48,14 @@ jobs:
           echo "sha=$dev_sha" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # If the release PR was merged right after the last dev merge, docker-publish.yaml may still
       # be building that image. Wait up to 10 minutes; fail if it never appears.
@@ -75,27 +79,28 @@ jobs:
       # compose.yaml, nginx.conf and monitoring/ are the source of truth for the stack, so copy
       # them on every deploy. The containers mount these files from the same directory.
       - name: Copy compose files to the VM
-        uses: appleboy/scp-action@v1.0.0
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          source: "compose.yaml,nginx.conf,scripts/backup-db.sh,scripts/whoknows-backup.cron,monitoring"
+          source: "compose.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,scripts/migrate-sqlite-to-postgres.sh,monitoring"
           target: /srv/whoknows
 
       # GitHub secrets are the source of truth for the app's .env, so rewrite it on every deploy
       # instead of editing it by hand on the VM. The checks run before anything is written, so a
       # missing or invalid secret fails the deploy here, before compose touches the running stack.
       - name: Write .env on the VM
-        uses: appleboy/ssh-action@v1.2.5
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           SESSION_HASH_KEY: ${{ secrets.SESSION_HASH_KEY }}
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          envs: SESSION_HASH_KEY,GRAFANA_ADMIN_PASSWORD
+          envs: SESSION_HASH_KEY,GRAFANA_ADMIN_PASSWORD,POSTGRES_PASSWORD
           script: |
             set -e
             # New files are readable by the owner only
@@ -106,8 +111,14 @@ jobs:
             test -n "$SESSION_HASH_KEY"
             printf '%s' "$SESSION_HASH_KEY" | base64 -d > /dev/null
 
+            # Password of the compose db service. compose puts it inside the app's DATABASE_URL,
+            # so only URL-safe characters are allowed. Postgres only reads it when the
+            # postgres-data volume is first created; changing the secret later needs ALTER USER.
+            test -n "$POSTGRES_PASSWORD"
+            case "$POSTGRES_PASSWORD" in *[!A-Za-z0-9_-]*) echo "POSTGRES_PASSWORD may only contain A-Z a-z 0-9 _ -" >&2; exit 1;; esac
+
             # Write to a temp file and swap it in, so .env is never half-written
-            printf 'SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\n' "$SESSION_HASH_KEY" > .env.new
+            printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD" > .env.new
             mv .env.new .env
 
             # Grafana is public, so it must never start with the default admin/admin. Single quotes
@@ -119,10 +130,10 @@ jobs:
             printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
             mv grafana.env.new grafana.env
 
-      # The database lives in /srv/whoknows/data on the VM (bind mount) and the secrets in
-      # /srv/whoknows/.env, so replacing the container keeps all data and sessions.
+      # The database lives in the postgres-data volume and the secrets in /srv/whoknows/.env, so
+      # replacing the app container keeps all data and sessions.
       - name: Start the stack on the VM
-        uses: appleboy/ssh-action@v1.2.5
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
@@ -136,9 +147,9 @@ jobs:
             export ENV_FILE=/srv/whoknows/.env
             export DATA_MOUNT=/srv/whoknows/data
 
-            # The container runs as uid/gid 10001 (see Dockerfile), so the bind-mounted data dir
-            # must be owned by it or SQLite cannot open/create the database. -R also fixes a
-            # database file created earlier by the root container.
+            # The data dir holds the old SQLite database, which is kept as the way back after
+            # the move to PostgreSQL. The container runs as uid/gid 10001 (see Dockerfile) and
+            # the previous release can only open the file if that user owns it.
             sudo mkdir -p "$DATA_MOUNT"
             sudo chown -R 10001:10001 "$DATA_MOUNT"
             # Install the backup job from the repo, so the VM does not depend on hand-made cron lines
@@ -158,6 +169,13 @@ jobs:
 
             # Remove the old standalone container (from before compose) so it frees port 8080
             docker rm -f whoknows || true
+
+            # One-off move from SQLite to PostgreSQL (Docs/database/postgres_migration.md). While
+            # PostgreSQL has no users, the script stops the old app and copies the users and
+            # pages across; on every later deploy it does nothing. If the copy fails, it starts
+            # the old app again and the deploy stops here, with the site still on SQLite.
+            bash scripts/migrate-sqlite-to-postgres.sh "$DATA_MOUNT/whoknows.db"
+
             docker compose up -d --no-build --remove-orphans
 
             # compose does not recreate nginx when only the mounted nginx.conf changed, so make
@@ -171,7 +189,7 @@ jobs:
       # later (e.g. missing SESSION_HASH_KEY). Wait for it to answer through nginx (port 80), so a
       # broken deploy fails here and the release job below never runs.
       - name: Check that the application responds
-        uses: appleboy/ssh-action@v1.2.5
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}

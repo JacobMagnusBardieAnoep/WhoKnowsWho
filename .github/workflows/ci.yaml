@@ -17,6 +17,19 @@ jobs:
   build:
     name: Build, vet and test
     runs-on: ubuntu-latest
+    # The tests need PostgreSQL; locally that is the compose db service, here a plain postgres container
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -39,6 +52,9 @@ jobs:
 
       - name: Test
         working-directory: ./backend
+        env:
+          # Each test creates its own schema from migrations/ in this database
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: go test ./... -coverprofile=coverage.out -covermode=atomic
 
   lint:
@@ -55,7 +71,7 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.13.2
           working-directory: backend
@@ -70,16 +86,64 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       
-      - uses: hadolint/hadolint-action@v3.5.0
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
           failure-threshold: warning
 
-  e2e:
-    name: End-to-end (Playwright)
+  trivy:
+    name: Trivy image scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      # Same Dockerfile that docker-publish.yaml builds and pushes, built into the local Docker
+      # daemon only
+      - name: Build the image
+        run: docker build -t whoknows:ci .
+
+      # Fails on HIGH/CRITICAL vulnerabilities that have a fix, in the alpine packages and in
+      # the Go modules compiled into the binary. Vulnerabilities without a fix are skipped:
+      # there is nothing to upgrade to yet.
+      # Pinned to a commit SHA: trivy-action tags before v0.35.0 were compromised in March 2026
+      # (GHSA-69fq-xp46-6x23).
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: whoknows:ci
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-latest
+    # The tests need PostgreSQL; locally that is the compose db service, here a plain postgres container
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Read by the app that Playwright starts with `go run .`
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+
+      # Creates the tables the same way the compose db service does on its first start
+      - name: Apply database migrations
+        run: |
+          for f in migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
       # Playwright starts the app with `go run .` (see e2e/playwright.config.js)
       - uses: actions/setup-go@v7
         with:

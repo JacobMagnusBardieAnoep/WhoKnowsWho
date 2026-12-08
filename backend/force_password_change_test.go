@@ -8,49 +8,6 @@ import (
 	"testing"
 )
 
-// TestMigrateSchemaAddsMustChangePassword checks that a database created before the
-// must_change_password column existed gets the column, without losing its users, and that
-// running the migration again changes nothing.
-func TestMigrateSchemaAddsMustChangePassword(t *testing.T) {
-	conn, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open test database: %v", err)
-	}
-	conn.SetMaxOpenConns(1)
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close test database: %v", err)
-		}
-	})
-
-	// The users table as it was before the column existed.
-	if _, err := conn.ExecContext(t.Context(), `CREATE TABLE users (
-		id       INTEGER PRIMARY KEY AUTOINCREMENT,
-		username TEXT NOT NULL UNIQUE,
-		email    TEXT NOT NULL UNIQUE,
-		password TEXT NOT NULL
-	)`); err != nil {
-		t.Fatalf("create old users table: %v", err)
-	}
-	if _, err := conn.ExecContext(t.Context(), `INSERT INTO users (username, email, password) VALUES ('old', 'old@example.com', 'hash')`); err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-
-	for range 2 { // the second run must be a no-op
-		if err := migrateSchema(t.Context(), conn); err != nil {
-			t.Fatalf("migrateSchema: %v", err)
-		}
-	}
-
-	var flag int
-	if err := conn.QueryRowContext(t.Context(), `SELECT must_change_password FROM users WHERE username = 'old'`).Scan(&flag); err != nil {
-		t.Fatalf("read flag of the existing user: %v", err)
-	}
-	if flag != 0 {
-		t.Errorf("must_change_password = %d for an existing user, want 0", flag)
-	}
-}
-
 // TestForcedPasswordChange walks through the data breach scenario: a user's credentials leaked,
 // the account is flagged, and the user can do nothing but change the password. The steps share
 // one user and one cookie jar, so they must run in this order.
@@ -144,7 +101,7 @@ func bobLogin(password string) url.Values {
 // setMustChangePassword sets the flag of one user directly in the database.
 func setMustChangePassword(t *testing.T, conn *sql.DB, username string, flag int) {
 	t.Helper()
-	if _, err := conn.ExecContext(t.Context(), `UPDATE users SET must_change_password = ? WHERE username = ?`, flag, username); err != nil {
+	if _, err := conn.ExecContext(t.Context(), `UPDATE users SET must_change_password = $1 WHERE username = $2`, flag, username); err != nil {
 		t.Fatalf("set must_change_password: %v", err)
 	}
 }
@@ -153,7 +110,7 @@ func setMustChangePassword(t *testing.T, conn *sql.DB, username string, flag int
 func mustChangePassword(t *testing.T, conn *sql.DB, username string) int {
 	t.Helper()
 	var flag int
-	if err := conn.QueryRowContext(t.Context(), `SELECT must_change_password FROM users WHERE username = ?`, username).Scan(&flag); err != nil {
+	if err := conn.QueryRowContext(t.Context(), `SELECT must_change_password FROM users WHERE username = $1`, username).Scan(&flag); err != nil {
 		t.Fatalf("read must_change_password: %v", err)
 	}
 	return flag

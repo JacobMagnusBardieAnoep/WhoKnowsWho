@@ -3,5 +3,6 @@
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 
-0 3 * * * root /usr/local/bin/backup-db.sh /srv/whoknows/data/whoknows.db /home/azureuser/backups/whoknows >> /var/log/whoknows-backup.log 2>&1
-30 3 * * * root find /home/azureuser/backups/whoknows -name "whoknows-*.db" -mtime +14 -delete >> /var/log/whoknows-backup.log 2>&1
+0 3 * * * root /usr/local/bin/backup-db.sh /home/azureuser/backups/whoknows /srv/whoknows >> /var/log/whoknows-backup.log 2>&1
+# whoknows-*: the PostgreSQL dumps (.dump) and the SQLite backups (.db) from before the move
+30 3 * * * root find /home/azureuser/backups/whoknows -name "whoknows-*" -mtime +14 -delete >> /var/log/whoknows-backup.log 2>&1

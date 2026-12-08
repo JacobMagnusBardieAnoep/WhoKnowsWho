@@ -14,7 +14,7 @@ linters:
     # HTTP requests should carry a context so they can time out; the simulator
     # gives /api/weather a 6 second budget
     - noctx
-    # sql.Rows must be closed and their Err() checked - queries.go talks to SQLite
+    # sql.Rows must be closed and their Err() checked - queries.go talks to PostgreSQL
     - sqlclosecheck
     - rowserrcheck
     # Error wrapping and comparison correctness

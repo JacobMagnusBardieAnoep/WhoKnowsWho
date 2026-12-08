@@ -39,7 +39,7 @@ func TestSearchPages(t *testing.T) {
 	}
 	for _, p := range pages {
 		_, err := conn.ExecContext(t.Context(),
-			`INSERT INTO pages (title, url, content, language) VALUES (?, ?, ?, ?)`,
+			`INSERT INTO pages (title, url, content, language) VALUES ($1, $2, $3, $4)`,
 			p.title, p.url, p.content, p.language)
 		if err != nil {
 			t.Fatalf("seed page %q: %v", p.title, err)
@@ -84,7 +84,7 @@ func TestSearchPagesTruncatesDescription(t *testing.T) {
 	conn := newTestDB(t)
 
 	_, err := conn.ExecContext(t.Context(),
-		`INSERT INTO pages (title, url, content, language) VALUES (?, ?, ?, ?)`,
+		`INSERT INTO pages (title, url, content, language) VALUES ($1, $2, $3, $4)`,
 		"Long page", "https://example.com/long", strings.Repeat("a", descriptionMaxLen+100), "en")
 	if err != nil {
 		t.Fatalf("seed long page: %v", err)
