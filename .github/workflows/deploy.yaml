@@ -80,7 +80,7 @@ jobs:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          source: "compose.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,monitoring"
+          source: "compose.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,scripts/migrate-sqlite-to-postgres.sh,monitoring"
           target: /srv/whoknows
 
       # GitHub secrets are the source of truth for the app's .env, so rewrite it on every deploy
@@ -126,8 +126,8 @@ jobs:
             printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
             mv grafana.env.new grafana.env
 
-      # The database lives in /srv/whoknows/data on the VM (bind mount) and the secrets in
-      # /srv/whoknows/.env, so replacing the container keeps all data and sessions.
+      # The database lives in the postgres-data volume and the secrets in /srv/whoknows/.env, so
+      # replacing the app container keeps all data and sessions.
       - name: Start the stack on the VM
         uses: appleboy/ssh-action@v1.2.5
         with:
@@ -165,6 +165,13 @@ jobs:
 
             # Remove the old standalone container (from before compose) so it frees port 8080
             docker rm -f whoknows || true
+
+            # One-off move from SQLite to PostgreSQL (Docs/database/postgres_migration.md). While
+            # PostgreSQL has no users, the script stops the old app and copies the users and
+            # pages across; on every later deploy it does nothing. If the copy fails, it starts
+            # the old app again and the deploy stops here, with the site still on SQLite.
+            bash scripts/migrate-sqlite-to-postgres.sh "$DATA_MOUNT/whoknows.db"
+
             docker compose up -d --no-build --remove-orphans
 
             # compose does not recreate nginx when only the mounted nginx.conf changed, so make
