@@ -77,6 +77,11 @@ copied=0
 restart_old_app() {
 	if [ "$copied" -eq 0 ]; then
 		echo "Copy not completed, starting the app on SQLite again" >&2
+		# Users in PostgreSQL tell the next run that the copy is done. If this run got as far
+		# as writing them, take them out again: people can now register in SQLite, and the
+		# next run must copy everything, including them.
+		psql_db -c "TRUNCATE users" ||
+			echo "Could not empty the users table in PostgreSQL: do that by hand before the next deploy" >&2
 		docker compose start app
 	fi
 }
