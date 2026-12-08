@@ -1,0 +1,42 @@
+# Server and pipeline hardening
+
+What is hardened, where it is configured, and how to check it (issues #85 and #123).
+
+## Pipeline
+
+Based on GitHub's [security hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions).
+
+| What | Where | Why |
+|---|---|---|
+| Least-privilege tokens | `permissions:` in every workflow; `deploy.yaml` starts from `permissions: {}` and each job asks for what it needs | A step that is tricked into running other code can only do what the token allows |
+| Third-party actions pinned to a commit SHA, with the version as a comment | `uses:` lines in `.github/workflows/` | A tag can be moved to other code, a SHA cannot. The `appleboy/*` actions receive the VM's SSH key, so they matter most |
+| Pins kept up to date | `github-actions` in `.github/dependabot.yml` | Dependabot updates the SHA and the version comment together, so pinning does not mean falling behind |
+| No untrusted input inside `run:` scripts | `release-check.yaml` passes the PR title through `env:` | Text an outsider controls must not become part of a shell script |
+
+## Image
+
+| What | Where | Check |
+|---|---|---|
+| Trivy scans the app image on every pull request and fails on HIGH/CRITICAL vulnerabilities that have a fix | `trivy` job in `ci.yaml` | The `Trivy image scan` check on the pull request |
+| Alpine packages are upgraded while building | `apk upgrade` in `Dockerfile` | The Trivy table shows 0 for the alpine target |
+| The app runs as a non-root user (10001) | `USER` in `Dockerfile` | `docker compose exec app id` |
+
+Vulnerabilities without a fix are not reported, because there is nothing to upgrade to yet.
+
+The third-party images (nginx, Grafana, Prometheus) are not scanned. A finding there can only be
+fixed by a newer image, which Dependabot (`docker-compose`) proposes. For reference, on
+2026-12-08 a scan of `nginx:1.31-alpine` showed 13 fixable HIGH findings in busybox, openssl and
+libxml2, the same base-image lag that `apk upgrade` solves for our own image.
+
+## Web server
+
+| What | Where | Check |
+|---|---|---|
+| The nginx version is not shown in the `Server` header or on error pages | `server_tokens off` in `nginx.conf` | `curl -sI https://whoknows.swag.dk/ \| grep -i server` prints `Server: nginx` |
+| Prometheus and the Grafana port are bound to localhost; Grafana is public only through nginx | `ports:` in `compose.yaml` | `sudo ss -tlnp` on the VM shows `127.0.0.1:9090` and `127.0.0.1:3000` |
+
+## VM
+
+| What | Check |
+|---|---|
+| SSH accepts keys only: no password login, no root login | `sudo sshd -T \| grep -E '^(passwordauthentication\|permitrootlogin)'` prints `no` for both |
