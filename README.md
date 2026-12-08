@@ -40,6 +40,8 @@ docker compose up --build
 
 The app runs on `localhost:8080`. The SQLite DB is stored in the named volume `whoknows-data`, so it survives `docker compose down`. `docker compose down -v` deletes it.
 
+On the VM the port is bound to localhost only; all outside traffic goes through nginx over HTTPS.
+
 ## Routes
 
 - Pages: `/`, `/login`, `/register`, `/weather`
