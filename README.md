@@ -9,12 +9,14 @@ The living implementation is in [`backend/`](backend) and [`frontend/`](frontend
 ## Prerequisites
 
 - Go 1.26 or newer (see [`backend/go.mod`](backend/go.mod))
+- Docker (running): the database is PostgreSQL, run by the `db` service in [`compose.yaml`](compose.yaml)
 
 ## Running
 
 The server reads its settings from `backend/.env` (git-ignored):
 
 - `SESSION_HASH_KEY` (required): base64-encoded 32-byte key that signs the login cookie. The server refuses to start without it.
+- `DATABASE_URL` (required): the PostgreSQL connection string. Locally that is the compose `db` service below. When the app itself runs in compose (locally or on the VM), compose sets it and this value is ignored.
 - `COOKIE_SECURE` (optional, default `false`): set to `true` once the site is served over HTTPS.
 
 Create the file once:
@@ -22,11 +24,23 @@ Create the file once:
 ```bash
 cd backend
 echo "SESSION_HASH_KEY=$(head -c 32 /dev/urandom | base64)" > .env
+echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable" >> .env
 echo "COOKIE_SECURE=false" >> .env
+```
+
+Then, every time you develop:
+
+```bash
+docker compose up -d db   # from the repo root: Postgres in Docker on 127.0.0.1:15432
+cd backend
 go run .
 ```
 
-Server starts on `http://localhost:8080`. The SQLite database (`backend/whoknows.db`) is created automatically on first run.
+Server starts on `http://localhost:8080`. Browse the tables with `docker compose exec db psql -U postgres`. The database keeps its data in the `postgres-data` volume between runs; `docker compose down -v` wipes it (and the other volumes), and the next start re-applies the migrations.
+
+The tables are defined by the SQL files in [`migrations/`](migrations), not by the app. The `db` container runs them only the first time it starts with an empty volume. To change the schema, add a new file named `<timestamp>_<name>.sql`, then apply it to an existing database with `docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 < migrations/<file>.sql` (locally and on the VM).
+
+`go test ./...` (in `backend/`) needs the same local database: every test creates its own throwaway schema from the migrations and drops it afterwards, so your local data is left alone. Set `TEST_DATABASE_URL` to use another database.
 
 On startup the app loads the 51 searchable pages from `backend/seed/pages.json` (try searching for `python`). There are no ready-made users: register an account on your local site to log in.
 
@@ -38,7 +52,7 @@ Generate your `backend/.env` with the session key first (see above), then from t
 docker compose up --build
 ```
 
-The app runs on `localhost:8080`. The SQLite DB is stored in the named volume `whoknows-data`, so it survives `docker compose down`. `docker compose down -v` deletes it.
+The app runs on `localhost:8080` and starts after the `db` service is healthy. Compose points it at `db:5432` itself, whatever `DATABASE_URL` says in `backend/.env`.
 
 On the VM the port is bound to localhost only; all outside traffic goes through nginx over HTTPS.
 
@@ -50,7 +64,7 @@ On the VM the port is bound to localhost only; all outside traffic goes through 
 
 ## Deployment
 
-Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) builds the backend, copies the binary and `frontend/` to the Azure VM, and restarts the `whoknows` systemd service. The SQLite database lives on the VM and persists across deploys.
+Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) takes the image that was built and tested on `dev`, copies `compose.yaml` and its config files to the Azure VM, and starts the stack there with Docker Compose. The PostgreSQL data lives in the `postgres-data` volume on the VM and persists across deploys. It is backed up every night ([`Docs/database/postgres_migration.md`](Docs/database/postgres_migration.md) explains the backups and the move from SQLite).
 
 Pull requests and pushes to `dev`/`main` run [`ci.yaml`](.github/workflows/ci.yaml) (build, vet, test, lint).
 

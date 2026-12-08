@@ -5,7 +5,7 @@
 | Type | Where | What it checks |
 |---|---|---|
 | Unit | `backend/queries_test.go` | `escapeLikePattern` and `searchPages`: matching on title and content, language filter, `%` taken literally, description shortened |
-| Integration | `backend/integration_test.go`, `backend/main_test.go` | Register → login → logout through the real router (`newMux`) on an `httptest` server with an in-memory SQLite database; register validation; `/api/search` without `q` |
+| Integration | `backend/integration_test.go`, `backend/main_test.go` | Register → login → logout through the real router (`newMux`) on an `httptest` server, each test with its own throwaway PostgreSQL schema; register validation; `/api/search` without `q` |
 | End-to-end | `e2e/tests/selectors.spec.js` | A real browser (Playwright, Chromium) searches, registers, logs in and logs out by clicking the selectors the simulator uses |
 | API contract | `make spec-check` | The generated OpenAPI spec in `backend/docs/` matches the code |
 

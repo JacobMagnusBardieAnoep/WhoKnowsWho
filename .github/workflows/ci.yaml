@@ -17,6 +17,19 @@ jobs:
   build:
     name: Build, vet and test
     runs-on: ubuntu-latest
+    # The tests need PostgreSQL; locally that is the compose db service, here a plain postgres container
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -39,6 +52,9 @@ jobs:
 
       - name: Test
         working-directory: ./backend
+        env:
+          # Each test creates its own schema from migrations/ in this database
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: go test ./... -coverprofile=coverage.out -covermode=atomic
 
   lint:
@@ -78,8 +94,31 @@ jobs:
   e2e:
     name: End-to-end (Playwright)
     runs-on: ubuntu-latest
+    # The tests need PostgreSQL; locally that is the compose db service, here a plain postgres container
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Read by the app that Playwright starts with `go run .`
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
+
+      # Creates the tables the same way the compose db service does on its first start
+      - name: Apply database migrations
+        run: |
+          for f in migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
       # Playwright starts the app with `go run .` (see e2e/playwright.config.js)
       - uses: actions/setup-go@v7
         with:

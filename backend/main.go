@@ -340,7 +340,7 @@ func apiLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := getUserByUsername(creds.Username)
+	user, err := getUserByUsername(r.Context(), creds.Username)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -430,7 +430,7 @@ func serveChangePasswordPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	user, err := getUserByUsername(sessionUser.Username)
+	user, err := getUserByUsername(r.Context(), sessionUser.Username)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -477,7 +477,7 @@ func apiChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Read the user from the database rather than trusting the cookie, which only holds the
 	// username. user is nil if the account was deleted after the cookie was issued.
-	user, err := getUserByUsername(sessionUser.Username)
+	user, err := getUserByUsername(r.Context(), sessionUser.Username)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -550,7 +550,7 @@ func requirePasswordChange(next http.Handler) http.Handler {
 			return
 		}
 
-		user, err := getUserByUsername(sessionUser.Username)
+		user, err := getUserByUsername(r.Context(), sessionUser.Username)
 		if err != nil {
 			log.Printf("check must_change_password for %q: %v", sessionUser.Username, err)
 			w.WriteHeader(http.StatusInternalServerError)
@@ -630,7 +630,7 @@ func main() {
 	cookieSecure = os.Getenv("COOKIE_SECURE") == "true"
 
 	// Initialize the database connection and ensure the schema is applied.
-	// The db variable is a global handle to the SQLite database, which is used by the API handlers to perform queries and updates.
+	// The db variable is a global handle to the PostgreSQL database, which is used by the API handlers to perform queries and updates.
 	db = initDB()
 	// defer meaning: ensures that the database connection is closed when the main function exits, preventing resource leaks.
 	defer func() {
