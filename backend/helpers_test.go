@@ -6,12 +6,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +30,7 @@ func useTestSessionKey(t *testing.T) {
 
 // localTestDatabaseURL is the compose db service (`docker compose up -d db`). Tests use
 // it unless TEST_DATABASE_URL points somewhere else, as it does in CI.
-const localTestDatabaseURL = "postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable"
+const localTestDatabaseURL = "postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable" //nolint:gosec // G101: default password of the local compose db, not a secret
 
 // migrationsDir holds the SQL migrations that define the tables in every environment.
 const migrationsDir = "../migrations"
@@ -108,18 +108,20 @@ func withSearchPath(t *testing.T, databaseURL, schemaName string) string {
 // applies them in on its first start, because each name starts with a timestamp.
 func applyMigrations(t *testing.T, conn *sql.DB) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(migrationsDir, "*.sql"))
+	// os.DirFS can only open files inside migrationsDir, whatever name it is given
+	migrations := os.DirFS(migrationsDir)
+	files, err := fs.Glob(migrations, "*.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations found in %s: %v", migrationsDir, err)
 	}
 	slices.Sort(files)
 	for _, f := range files {
-		sqlText, err := os.ReadFile(f)
+		sqlText, err := fs.ReadFile(migrations, f)
 		if err != nil {
 			t.Fatalf("read migration: %v", err)
 		}
 		if _, err := conn.ExecContext(t.Context(), string(sqlText)); err != nil {
-			t.Fatalf("apply migration %s: %v", filepath.Base(f), err)
+			t.Fatalf("apply migration %s: %v", f, err)
 		}
 	}
 }
