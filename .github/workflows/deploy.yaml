@@ -9,6 +9,10 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+# No token permissions by default. Each job below asks only for what it needs, and a job added
+# later without its own permissions block gets none.
+permissions: {}
+
 env:
   # ghcr.io requires a lowercase image name
   IMAGE: ghcr.io/jacobmagnusbardieanoep/whoknows
