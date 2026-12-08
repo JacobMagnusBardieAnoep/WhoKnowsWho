@@ -44,7 +44,7 @@ func initDB() *sql.DB {
 	conn.SetMaxOpenConns(maxOpenConns)
 
 	// The error never includes the password, so it is safe to log
-	if err := conn.Ping(); err != nil {
+	if err := conn.PingContext(context.Background()); err != nil {
 		log.Fatalf("failed to connect to database: %v", err)
 	}
 
