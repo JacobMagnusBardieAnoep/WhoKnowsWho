@@ -17,7 +17,7 @@ jobs:
   build:
     name: Build, vet and test
     runs-on: ubuntu-latest
-    # The tests need PostgreSQL; locally that is `supabase start`, here a plain postgres container
+    # The tests need PostgreSQL; locally that is the compose db service, here a plain postgres container
     services:
       postgres:
         image: postgres:17
@@ -53,7 +53,7 @@ jobs:
       - name: Test
         working-directory: ./backend
         env:
-          # Each test creates its own schema from supabase/migrations/ in this database
+          # Each test creates its own schema from migrations/ in this database
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: go test ./... -coverprofile=coverage.out -covermode=atomic
 
@@ -94,7 +94,7 @@ jobs:
   e2e:
     name: End-to-end (Playwright)
     runs-on: ubuntu-latest
-    # The tests need PostgreSQL; locally that is `supabase start`, here a plain postgres container
+    # The tests need PostgreSQL; locally that is the compose db service, here a plain postgres container
     services:
       postgres:
         image: postgres:17
@@ -113,10 +113,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Creates the tables the same way `supabase start` does locally
+      # Creates the tables the same way the compose db service does on its first start
       - name: Apply database migrations
         run: |
-          for f in supabase/migrations/*.sql; do
+          for f in migrations/*.sql; do
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
           done
       # Playwright starts the app with `go run .` (see e2e/playwright.config.js)

@@ -15,13 +15,13 @@ import (
 // db is the shared database handle, initialized by initDB() at startup.
 var db *sql.DB
 
-// maxOpenConns caps the connections the app holds open. Supabase's connection pooler only allows
-// a limited number per project, so the app must not open one per concurrent request.
+// maxOpenConns caps the connections the app holds open. PostgreSQL allows 100 by default, so the
+// app must not open one per concurrent request.
 const maxOpenConns = 10
 
 // The tables are not created here. They are defined by the SQL migrations in
-// supabase/migrations/, which the Supabase CLI applies: `supabase start` / `supabase db reset`
-// locally, `supabase db push --remote` for production. The app only expects them to exist.
+// migrations/, which the compose db service runs the first time it starts with an empty
+// volume. The app only expects them to exist.
 
 // initDB connects to the PostgreSQL database in DATABASE_URL and loads the seed pages. It is
 // called once from main() before the server starts handling requests.
@@ -33,8 +33,8 @@ const maxOpenConns = 10
 func initDB() *sql.DB {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		log.Fatal("DATABASE_URL is not set. For local development run `supabase start` and put " +
-			"DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres in backend/.env")
+		log.Fatal("DATABASE_URL is not set. For local development run `docker compose up -d db` and put " +
+			"DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable in backend/.env")
 	}
 
 	conn, err := sql.Open("pgx", dsn)

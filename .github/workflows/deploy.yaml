@@ -80,7 +80,7 @@ jobs:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          source: "compose.yaml,nginx.conf,scripts/backup-db.sh,scripts/whoknows-backup.cron,monitoring"
+          source: "compose.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,monitoring"
           target: /srv/whoknows
 
       # GitHub secrets are the source of truth for the app's .env, so rewrite it on every deploy
@@ -91,12 +91,12 @@ jobs:
         env:
           SESSION_HASH_KEY: ${{ secrets.SESSION_HASH_KEY }}
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          envs: SESSION_HASH_KEY,GRAFANA_ADMIN_PASSWORD,DATABASE_URL
+          envs: SESSION_HASH_KEY,GRAFANA_ADMIN_PASSWORD,POSTGRES_PASSWORD
           script: |
             set -e
             # New files are readable by the owner only
@@ -107,13 +107,14 @@ jobs:
             test -n "$SESSION_HASH_KEY"
             printf '%s' "$SESSION_HASH_KEY" | base64 -d > /dev/null
 
-            # The Supabase connection string (Session pooler, with sslmode=require). Single quotes
-            # stop compose from reading $ in it, so it can't contain a '.
-            test -n "$DATABASE_URL"
-            case "$DATABASE_URL" in *"'"*) echo "DATABASE_URL must not contain '" >&2; exit 1;; esac
+            # Password of the compose db service. compose puts it inside the app's DATABASE_URL,
+            # so only URL-safe characters are allowed. Postgres only reads it when the
+            # postgres-data volume is first created; changing the secret later needs ALTER USER.
+            test -n "$POSTGRES_PASSWORD"
+            case "$POSTGRES_PASSWORD" in *[!A-Za-z0-9_-]*) echo "POSTGRES_PASSWORD may only contain A-Z a-z 0-9 _ -" >&2; exit 1;; esac
 
             # Write to a temp file and swap it in, so .env is never half-written
-            printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nDATABASE_URL='%s'\n" "$SESSION_HASH_KEY" "$DATABASE_URL" > .env.new
+            printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD" > .env.new
             mv .env.new .env
 
             # Grafana is public, so it must never start with the default admin/admin. Single quotes

@@ -28,12 +28,12 @@ func useTestSessionKey(t *testing.T) {
 	t.Cleanup(func() { sessionKey = previousKey })
 }
 
-// localTestDatabaseURL is the database of the local Supabase stack (`supabase start`). Tests use
+// localTestDatabaseURL is the compose db service (`docker compose up -d db`). Tests use
 // it unless TEST_DATABASE_URL points somewhere else, as it does in CI.
-const localTestDatabaseURL = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+const localTestDatabaseURL = "postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable"
 
 // migrationsDir holds the SQL migrations that define the tables in every environment.
-const migrationsDir = "../supabase/migrations"
+const migrationsDir = "../migrations"
 
 // newTestDB gives one test an empty database with the app's tables, and points the global db at
 // it. Every test gets its own PostgreSQL schema (a namespace inside the database), created from the
@@ -56,7 +56,7 @@ func newTestDB(t *testing.T) *sql.DB {
 		}
 	})
 	if err := admin.PingContext(t.Context()); err != nil {
-		t.Fatalf("connect to test database: %v\nStart it with `supabase start`, or set TEST_DATABASE_URL", err)
+		t.Fatalf("connect to test database: %v\nStart it with `docker compose up -d db`, or set TEST_DATABASE_URL", err)
 	}
 
 	suffix := make([]byte, 6)
@@ -104,8 +104,8 @@ func withSearchPath(t *testing.T, databaseURL, schemaName string) string {
 	return u.String()
 }
 
-// applyMigrations runs every migration file in name order, which is the order the Supabase CLI
-// applies them in, because each name starts with a timestamp.
+// applyMigrations runs every migration file in name order, which is the order the postgres container
+// applies them in on its first start, because each name starts with a timestamp.
 func applyMigrations(t *testing.T, conn *sql.DB) {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(migrationsDir, "*.sql"))

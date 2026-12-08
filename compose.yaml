@@ -10,8 +10,39 @@ services:
       - "8080:8080"
     env_file:
       - ${ENV_FILE:-backend/.env}
+    environment:
+      # Overrides any DATABASE_URL in the env file: inside compose the app always uses the db
+      # service below. POSTGRES_PASSWORD comes from the .env next to compose.yaml (written by the
+      # deploy workflow on the VM); locally there is none, so it falls back to "postgres".
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres?sslmode=disable
     volumes:
       - "${DATA_MOUNT:-whoknows-data}:/data:Z"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The app's PostgreSQL database. On its first start (empty postgres-data volume) the image runs
+  # every .sql file in /docker-entrypoint-initdb.d in name order, which creates the tables from
+  # migrations/. It never runs them again: later migrations must be applied by hand
+  # (psql -f) against the running database.
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    # Host port 15432, so it does not clash with a Postgres installed on your machine (5432/5433). 127.0.0.1
+    # only: lets `go run .` and `go test` on your machine (or an SSH tunnel on the VM)
+    # reach it, never the internet
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
   nginx:
@@ -85,5 +116,6 @@ services:
 
 volumes:
   whoknows-data:
+  postgres-data:
   prometheus-data:
   grafana-data:

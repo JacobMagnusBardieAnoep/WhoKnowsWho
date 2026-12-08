@@ -9,14 +9,14 @@ The living implementation is in [`backend/`](backend) and [`frontend/`](frontend
 ## Prerequisites
 
 - Go 1.26 or newer (see [`backend/go.mod`](backend/go.mod))
-- Docker (running) and the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) (`brew install supabase/tap/supabase`): the database is PostgreSQL, run locally by Supabase
+- Docker (running): the database is PostgreSQL, run by the `db` service in [`compose.yaml`](compose.yaml)
 
 ## Running
 
 The server reads its settings from `backend/.env` (git-ignored):
 
 - `SESSION_HASH_KEY` (required): base64-encoded 32-byte key that signs the login cookie. The server refuses to start without it.
-- `DATABASE_URL` (required): the PostgreSQL connection string. Locally that is the Supabase stack below; in production the Supabase project.
+- `DATABASE_URL` (required): the PostgreSQL connection string. Locally that is the compose `db` service below. When the app itself runs in compose (locally or on the VM), compose sets it and this value is ignored.
 - `COOKIE_SECURE` (optional, default `false`): set to `true` once the site is served over HTTPS.
 
 Create the file once:
@@ -24,21 +24,21 @@ Create the file once:
 ```bash
 cd backend
 echo "SESSION_HASH_KEY=$(head -c 32 /dev/urandom | base64)" > .env
-echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres" >> .env
+echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable" >> .env
 echo "COOKIE_SECURE=false" >> .env
 ```
 
 Then, every time you develop:
 
 ```bash
-supabase start -x postgrest   # from the repo root: local Postgres in Docker, applies supabase/migrations/
+docker compose up -d db   # from the repo root: Postgres in Docker on 127.0.0.1:15432
 cd backend
 go run .
 ```
 
-Server starts on `http://localhost:8080`. `supabase start` prints a Studio URL (`http://127.0.0.1:54323`) where you can browse the tables. The database keeps its data between runs; `supabase db reset` wipes it and re-applies the migrations, and `supabase stop` shuts it down. (`-x postgrest` skips Supabase's REST API, which the app does not use.)
+Server starts on `http://localhost:8080`. Browse the tables with `docker compose exec db psql -U postgres`. The database keeps its data in the `postgres-data` volume between runs; `docker compose down -v` wipes it (and the other volumes), and the next start re-applies the migrations.
 
-The tables are defined by the SQL files in [`supabase/migrations/`](supabase/migrations), not by the app. To change the schema, run `supabase migration new <name>`, write the SQL, and run `supabase db reset` to apply it locally. Production gets it with `supabase db push --remote`.
+The tables are defined by the SQL files in [`migrations/`](migrations), not by the app. The `db` container runs them only the first time it starts with an empty volume. To change the schema, add a new file named `<timestamp>_<name>.sql`, then apply it to an existing database with `docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 < migrations/<file>.sql` (locally and on the VM).
 
 `go test ./...` (in `backend/`) needs the same local database: every test creates its own throwaway schema from the migrations and drops it afterwards, so your local data is left alone. Set `TEST_DATABASE_URL` to use another database.
 
@@ -52,7 +52,7 @@ Generate your `backend/.env` with the session key first (see above), then from t
 docker compose up --build
 ```
 
-The app runs on `localhost:8080`. Inside the container `127.0.0.1` is the container itself, so to reach the local Supabase database set `DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:54322/postgres` in `backend/.env` while you use Docker.
+The app runs on `localhost:8080` and starts after the `db` service is healthy. Compose points it at `db:5432` itself, whatever `DATABASE_URL` says in `backend/.env`.
 
 ## Routes
 
