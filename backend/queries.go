@@ -18,9 +18,12 @@ var errUserExists = errors.New("username or email already taken")
 // getUserByUsername looks up a single user by username. It returns (nil, nil)
 // when no such user exists, so callers can distinguish "not found" from a
 // real query error without checking sql.ErrNoRows themselves.
-func getUserByUsername(username string) (*User, error) {
+// The query runs in the request's context, so it stops when the client gives up instead of
+// waiting on a stalled database.
+func getUserByUsername(ctx context.Context, username string) (*User, error) {
 	var u User
-	err := db.QueryRow(
+	err := db.QueryRowContext(
+		ctx,
 		`SELECT id, username, password, must_change_password FROM users WHERE username = $1`,
 		username,
 	).Scan(&u.ID, &u.Username, &u.Password, &u.MustChangePassword)
