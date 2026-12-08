@@ -4,10 +4,11 @@ services:
     # ghcr.io image, ENV_FILE to the secrets file and DATA_MOUNT to the bind-mounted data dir.
     build: .
     image: ${APP_IMAGE:-whoknows}
-    # Published directly (not via nginx) so the course simulator can reach the API at
-    # http://<vm-ip>:8080. Docker bypasses ufw, so the Azure NSG decides who can connect.
+    # Bound to localhost only: reachable from the VM itself (deploy health check, debugging) and
+    # on a developer machine, but not from the internet. nginx reaches the app over the compose
+    # network as app:8080, and all outside traffic goes through nginx over HTTPS.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     env_file:
       - ${ENV_FILE:-backend/.env}
     volumes:
