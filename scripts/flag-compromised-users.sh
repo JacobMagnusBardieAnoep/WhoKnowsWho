@@ -35,10 +35,10 @@ if [ ! -f "$target" ]; then
 fi
 
 # The file is read into a temporary table first, so the usernames are data for the UPDATE and
-# never become part of the SQL text. Compare "read" with the number of lines in the file: if it
-# is lower, the file has a line psql took for the end of the input.
+# never become part of the SQL text. A line that is exactly \. would end the input for psql, so
+# sed puts it in quotes: then it is read as a username like any other.
 psql_db -At --single-transaction \
 	-c "CREATE TEMP TABLE leaked (username TEXT) ON COMMIT DROP" \
 	-c "\\copy leaked FROM pstdin WITH (FORMAT csv)" \
 	-c "WITH flagged AS (UPDATE users SET must_change_password = 1 WHERE username IN (SELECT username FROM leaked) RETURNING 1)
-		SELECT (SELECT count(*) FROM leaked) || ' username(s) read, ' || count(*) || ' user(s) flagged' FROM flagged" < "$target"
+		SELECT (SELECT count(*) FROM leaked) || ' username(s) read, ' || count(*) || ' user(s) flagged' FROM flagged" < <(sed 's/^\\\.$/"\\."/' "$target")
