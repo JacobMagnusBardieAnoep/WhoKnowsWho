@@ -44,14 +44,14 @@ jobs:
           echo "sha=$dev_sha" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # If the release PR was merged right after the last dev merge, docker-publish.yaml may still
       # be building that image. Wait up to 10 minutes; fail if it never appears.
@@ -75,7 +75,7 @@ jobs:
       # compose.yaml, nginx.conf and monitoring/ are the source of truth for the stack, so copy
       # them on every deploy. The containers mount these files from the same directory.
       - name: Copy compose files to the VM
-        uses: appleboy/scp-action@v1.0.0
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
@@ -87,7 +87,7 @@ jobs:
       # instead of editing it by hand on the VM. The checks run before anything is written, so a
       # missing or invalid secret fails the deploy here, before compose touches the running stack.
       - name: Write .env on the VM
-        uses: appleboy/ssh-action@v1.2.5
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           SESSION_HASH_KEY: ${{ secrets.SESSION_HASH_KEY }}
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
@@ -122,7 +122,7 @@ jobs:
       # The database lives in /srv/whoknows/data on the VM (bind mount) and the secrets in
       # /srv/whoknows/.env, so replacing the container keeps all data and sessions.
       - name: Start the stack on the VM
-        uses: appleboy/ssh-action@v1.2.5
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
@@ -171,7 +171,7 @@ jobs:
       # later (e.g. missing SESSION_HASH_KEY). Wait for it to answer through nginx (port 80), so a
       # broken deploy fails here and the release job below never runs.
       - name: Check that the application responds
-        uses: appleboy/ssh-action@v1.2.5
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
