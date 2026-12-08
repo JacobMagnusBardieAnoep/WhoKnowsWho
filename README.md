@@ -62,7 +62,7 @@ The app runs on `localhost:8080` and starts after the `db` service is healthy. C
 
 ## Deployment
 
-Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) builds the backend, copies the binary and `frontend/` to the Azure VM, and restarts the `whoknows` systemd service. The SQLite database lives on the VM and persists across deploys.
+Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) takes the image that was built and tested on `dev`, copies `compose.yaml` and its config files to the Azure VM, and starts the stack there with Docker Compose. The PostgreSQL data lives in the `postgres-data` volume on the VM and persists across deploys. It is backed up every night ([`Docs/database/postgres_migration.md`](Docs/database/postgres_migration.md) explains the backups and the move from SQLite).
 
 Pull requests and pushes to `dev`/`main` run [`ci.yaml`](.github/workflows/ci.yaml) (build, vet, test, lint).
 
