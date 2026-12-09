@@ -59,3 +59,19 @@ The course recommends running monitoring on a different server, so it keeps work
 - Simplicity: Prometheus reaches the app over the compose network, so `/metrics` stays private and no extra ports or firewall rules are needed.
 - Risk: if the VM goes down, the dashboards go down with it, so they can't show the outage. Our Postman monitoring runs outside the VM and still catches that.
 - Risk: Prometheus and Grafana share the VM's memory and disk with the app. Retention is capped at 1 GB for that reason.
+
+## Memory on the VM
+
+The VM (Standard_B2ats_v2) has 1 GiB of RAM and a 2 GB swap file. Measured with `docker stats` on 2026-12-08, with the whole stack running:
+
+| Container | Memory |
+|---|---|
+| Grafana | about 170 MB, plus about 80 MB in swap |
+| Prometheus | 30 to 50 MB |
+| PostgreSQL | 10 to 30 MB |
+| App | 10 to 20 MB |
+| nginx | under 5 MB |
+
+Grafana is the largest by far. Because part of it sits in swap, the first dashboard request after a quiet period takes about a second, and the site gets slow for a moment when something else needs memory, such as a deploy or the nightly backup.
+
+The kernel used to reserve 192 MB for crash dumps, although the kdump service is disabled. The reservation was removed on 2026-12-08 (`sudo grubby --update-kernel=ALL --remove-args="crashkernel"`, then a reboot), which raised the usable memory from 695 MB to 887 MB. Check: `cat /sys/kernel/kexec_crash_size` prints `0`.

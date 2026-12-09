@@ -15,6 +15,9 @@ permissions:
 jobs:
   release-pr:
     name: Release PR
+    # Editing the description of a merged release PR also fires "edited". By then its own
+    # version is the latest release, so the version check would fail on a release that is done.
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:
       - name: Check source branch, title and version
