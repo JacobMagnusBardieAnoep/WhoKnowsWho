@@ -50,12 +50,14 @@ if ! "${sqlite[@]}" -readonly "$sqlite_file" "SELECT count(*) FROM users" > /dev
 fi
 
 # -h 127.0.0.1: while the postgres image sets up a new database it only listens on a socket, so
-# a TCP connection succeeds only once the real server is running and the migrations have run
+# a TCP connection succeeds only once the real server is running
 psql_db() {
 	docker compose exec -T db psql -h 127.0.0.1 -U postgres -d postgres --no-psqlrc --quiet -v ON_ERROR_STOP=1 "$@"
 }
 
 docker compose up -d db
+# The tables come from the migrate service (migrations/apply.sh), not from the db image
+docker compose run --rm -T migrate
 users_in_postgres=""
 for _ in $(seq 1 30); do
 	users_in_postgres=$(psql_db -At -c "SELECT count(*) FROM users" 2> /dev/null) && break

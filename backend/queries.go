@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -73,37 +75,120 @@ func updatePassword(ctx context.Context, userID int, hashedPassword []byte) erro
 }
 
 const (
-	maxSearchResults  = 50  // hard cap until real pagination exists
-	descriptionMaxLen = 200 // characters of content shown as a preview
+	maxSearchResults  = 50   // hard cap until real pagination exists
+	descriptionMaxLen = 200  // characters of content shown as a preview
+	maxQueryLen       = 1000 // characters of a search that are used; the rest is cut off
+	maxPrefixLen      = 64   // longer "words" are not tried as the start of a word
 )
 
-// escapeLikePattern escapes LIKE wildcards (% and _) in a user-supplied
-// search string, so a literal search for e.g. "50%" doesn't get interpreted
-// as a wildcard pattern. The escape character itself (\) must also be
-// escaped first, so it isn't mistaken for an escape sequence.
-func escapeLikePattern(s string) string {
-	replacer := strings.NewReplacer(
-		`\`, `\\`,
-		`%`, `\%`,
-		`_`, `\_`,
-	)
-	return replacer.Replace(s)
+// searchConfig returns the PostgreSQL text search configuration for a page language. It decides
+// how words are split, which stop words are dropped and how words are reduced to their stem.
+// It must match the CASE in the search_vector column (see migrations/), otherwise the query and
+// the stored words are normalised differently and stop matching.
+func searchConfig(language string) string {
+	if language == "da" {
+		return "danish"
+	}
+	return "english"
 }
 
-func searchPages(ctx context.Context, q, language string) (results []SearchResult, err error) {
+// cleanQuery removes what PostgreSQL refuses in a search: NUL bytes and invalid UTF-8 make it
+// reject the parameter, and a query of many thousands of words runs into its stack depth limit.
+// Without this, such a search would be an error instead of a result.
+func cleanQuery(q string) string {
+	q = strings.ToValidUTF8(strings.ReplaceAll(q, "\x00", ""), "")
+	if runes := []rune(q); len(runes) > maxQueryLen {
+		cutInsideWord := !unicode.IsSpace(runes[maxQueryLen])
+		q = string(runes[:maxQueryLen])
+		// Half a word at the end would be searched for as a word of its own and match nothing
+		if i := strings.LastIndexFunc(q, unicode.IsSpace); cutInsideWord && i >= 0 {
+			q = q[:i]
+		}
+	}
+	return strings.TrimSpace(q)
+}
+
+// searchPages returns the pages in the given language that match q, best match first.
+//
+// It uses PostgreSQL full-text search: the words of every page are stored in normalised form in
+// pages.search_vector, with a GIN index from each word to its pages, so a search looks the
+// words up instead of reading every page. Matching is on whole words and their stem ("languages"
+// finds "language"). When no page has the words, they are tried as the start of a word ("lang").
+//
+// websearch_to_tsquery reads q like a search engine does and never fails on odd input: all
+// words must match, "quoted words" must follow each other, `or` gives either word and -word
+// excludes a word.
+func searchPages(ctx context.Context, q, language string) ([]SearchResult, error) {
+	q = cleanQuery(q)
+	if q == "" {
+		// Nothing to match on (the frontpage's Search button with an empty box): list the
+		// pages in the order they were added
+		return queryPages(ctx,
+			`SELECT title, url, substr(content, 1, $1) FROM pages
+			 WHERE language = $2
+			 ORDER BY id
+			 LIMIT $3`,
+			descriptionMaxLen, language, maxSearchResults,
+		)
+	}
+
+	// ts_rank scores a page by how often the words occur, and a word in the title (weight A)
+	// counts more than one in the text (weight B). id breaks ties, so the order is stable.
+	results, err := queryPages(ctx,
+		`SELECT title, url, substr(content, 1, $1)
+		 FROM pages, websearch_to_tsquery($2::regconfig, $3) AS query
+		 WHERE language = $4 AND search_vector @@ query
+		 ORDER BY ts_rank(search_vector, query) DESC, id
+		 LIMIT $5`,
+		descriptionMaxLen, searchConfig(language), q, language, maxSearchResults,
+	)
+	if err != nil || len(results) > 0 {
+		return results, err
+	}
+
+	// No page has these words. Try them as the start of a word, so that "lang" finds
+	// "language". Only as a second attempt: done for every search, "go" would also return the
+	// pages with "good" and "google" in them.
+	prefixes := prefixQuery(q)
+	if prefixes == "" {
+		return results, nil
+	}
+	return queryPages(ctx,
+		`SELECT title, url, substr(content, 1, $1)
+		 FROM pages, to_tsquery($2::regconfig, $3) AS query
+		 WHERE language = $4 AND search_vector @@ query
+		 ORDER BY ts_rank(search_vector, query) DESC, id
+		 LIMIT $5`,
+		descriptionMaxLen, searchConfig(language), prefixes, language, maxSearchResults,
+	)
+}
+
+// prefixQuery turns "comp lang" into "comp:* & lang:*", a to_tsquery that matches pages with a
+// word starting with each of the typed words. It returns "" when the search should not be
+// tried that way: when it uses quotes, a minus or `or`, which mean something else than "starts
+// with", or has other characters that to_tsquery would read as syntax.
+func prefixQuery(q string) string {
+	words := strings.Fields(q)
+	for i, word := range words {
+		if strings.EqualFold(word, "or") || utf8.RuneCountInString(word) > maxPrefixLen {
+			return ""
+		}
+		for _, r := range word {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				return ""
+			}
+		}
+		words[i] = word + ":*"
+	}
+	return strings.Join(words, " & ")
+}
+
+// queryPages runs a query that selects title, url and description, and returns the rows. The
+// result is never nil, so that it encodes to JSON as [] and not as null.
+func queryPages(ctx context.Context, query string, args ...any) (results []SearchResult, err error) {
 	results = []SearchResult{}
 
-	pattern := "%" + escapeLikePattern(q) + "%"
-	var rows *sql.Rows
-	rows, err = db.QueryContext(ctx,
-		// ILIKE ignores case like SQLite's LIKE did; PostgreSQL's LIKE is case sensitive.
-		// ORDER BY id keeps the results in a stable order (the order the pages were added).
-		`SELECT title, url, substr(content, 1, $1) FROM pages
-		 WHERE language = $2 AND (title ILIKE $3 ESCAPE '\' OR content ILIKE $3 ESCAPE '\')
-		 ORDER BY id
-		 LIMIT $4`,
-		descriptionMaxLen, language, pattern, maxSearchResults,
-	)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

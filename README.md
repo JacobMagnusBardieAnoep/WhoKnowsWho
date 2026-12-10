@@ -31,14 +31,14 @@ echo "COOKIE_SECURE=false" >> .env
 Then, every time you develop:
 
 ```bash
-docker compose up -d db   # from the repo root: Postgres in Docker on 127.0.0.1:15432
+docker compose up migrate   # from the repo root: starts Postgres on 127.0.0.1:15432 and applies new migrations
 cd backend
 go run .
 ```
 
-Server starts on `http://localhost:8080`. Browse the tables with `docker compose exec db psql -U postgres`. The database keeps its data in the `postgres-data` volume between runs; `docker compose down -v` wipes it (and the other volumes), and the next start re-applies the migrations.
+Server starts on `http://localhost:8080`. Browse the tables with `docker compose exec db psql -U postgres`. The database keeps its data in the `postgres-data` volume between runs; `docker compose down -v` wipes it (and the other volumes), and the next start applies the migrations again.
 
-The tables are defined by the SQL files in [`migrations/`](migrations), not by the app. The `db` container runs them only the first time it starts with an empty volume. To change the schema, add a new file named `<timestamp>_<name>.sql`, then apply it to an existing database with `docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 < migrations/<file>.sql` (locally and on the VM).
+The tables are defined by the SQL files in [`migrations/`](migrations), not by the app. The compose `migrate` service runs [`migrations/apply.sh`](migrations/apply.sh) before the app starts, locally and on the VM: it applies the files the database has not had yet, in name order, and records them in the `schema_migrations` table. To change the schema, add a new file named `<timestamp>_<name>.sql`; never edit a file that has already been applied somewhere. [`Docs/database/migrations.md`](Docs/database/migrations.md) has the details.
 
 `go test ./...` (in `backend/`) needs the same local database: every test creates its own throwaway schema from the migrations and drops it afterwards, so your local data is left alone. Set `TEST_DATABASE_URL` to use another database.
 
@@ -52,7 +52,7 @@ Generate your `backend/.env` with the session key first (see above), then from t
 docker compose up --build
 ```
 
-The app runs on `localhost:8080` and starts after the `db` service is healthy. Compose points it at `db:5432` itself, whatever `DATABASE_URL` says in `backend/.env`.
+The app runs on `localhost:8080` and starts after the `db` service is healthy and the `migrate` service has applied the migrations. Compose points it at `db:5432` itself, whatever `DATABASE_URL` says in `backend/.env`.
 
 On the VM the port is bound to localhost only; all outside traffic goes through nginx over HTTPS.
 

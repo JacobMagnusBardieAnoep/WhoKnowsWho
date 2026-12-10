@@ -176,11 +176,24 @@ jobs:
             # the old app again and the deploy stops here, with the site still on SQLite.
             bash scripts/migrate-sqlite-to-postgres.sh "$DATA_MOUNT/whoknows.db"
 
+            # Apply new database migrations (migrations/apply.sh) before anything is replaced.
+            # If one fails, the deploy stops here with the old app still running. Left to
+            # `compose up` alone, a failed migration leaves the new app container created but
+            # never started, and the site down.
+            docker compose run --rm -T migrate < /dev/null
+
             docker compose up -d --no-build --remove-orphans
 
-            # compose does not recreate nginx when only the mounted nginx.conf changed, so make
-            # it re-read the file. The config was already validated above, so the reload is safe.
-            docker compose exec -T nginx nginx -s reload
+            # Make nginx use the nginx.conf from this deploy. A reload is not enough when the
+            # file changed: the deploy replaces nginx.conf with a new file, and the running
+            # container still has the old one mounted, so it would reload the old config. In that
+            # case restart nginx (about a second of downtime); otherwise reload as before. The
+            # config was validated above, so both are safe.
+            if docker compose exec -T nginx cat /etc/nginx/conf.d/default.conf < /dev/null | cmp -s - nginx.conf; then
+              docker compose exec -T nginx nginx -s reload
+            else
+              docker compose restart nginx
+            fi
 
             # Remove old images no container uses, so the VM disk does not fill up
             docker image prune -f

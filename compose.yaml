@@ -21,12 +21,33 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # The app expects the tables and columns of its own version, so it starts only after
+      # the migrations have been applied
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
-  # The app's PostgreSQL database. On its first start (empty postgres-data volume) the image runs
-  # every .sql file in /docker-entrypoint-initdb.d in name order, which creates the tables from
-  # migrations/. It never runs them again: later migrations must be applied by hand
-  # (psql -f) against the running database.
+  # Applies the SQL files in migrations/ that the database has not had yet, then exits (see
+  # migrations/apply.sh). It runs on every `docker compose up`, so a new migration reaches a
+  # database that already holds data, such as production. If a migration fails, the container
+  # exits with an error, the app is not started and `docker compose up` fails. The deploy
+  # workflow therefore runs it on its own first, while the old app is still running.
+  migrate:
+    image: postgres:17-alpine
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGDATABASE: postgres
+    volumes:
+      - ./migrations:/migrations:ro,z
+    entrypoint: ["sh", "/migrations/apply.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # The app's PostgreSQL database. It starts empty: the migrate service above creates the tables.
   db:
     image: postgres:17-alpine
     environment:
@@ -38,9 +59,11 @@ services:
       - "127.0.0.1:15432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./migrations:/docker-entrypoint-initdb.d:ro,z
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      # -h 127.0.0.1: while the image sets up a new, empty database it only listens on a socket.
+      # Checking over TCP reports healthy only once the real server accepts connections from
+      # the other containers.
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
       interval: 5s
       timeout: 5s
       retries: 10

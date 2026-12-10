@@ -40,3 +40,21 @@ libxml2, the same base-image lag that `apk upgrade` solves for our own image.
 | What | Check |
 |---|---|
 | SSH accepts keys only: no password login, no root login | `sudo sshd -T \| grep -E '^(passwordauthentication\|permitrootlogin)'` prints `no` for both |
+| fail2ban bans an address for 10 minutes after 5 failed SSH logins within 10 minutes | `sudo fail2ban-client status sshd` shows the jail, the failed logins and the banned addresses |
+
+fail2ban is set up by hand on the VM, not by the deploy: the packages `fail2ban-server` and
+`fail2ban-systemd` from EPEL, enabled with `sudo systemctl enable --now fail2ban`. The VM has no
+firewalld, so the bans are nftables rules. `/etc/fail2ban/jail.local`:
+
+```ini
+[DEFAULT]
+banaction = nftables-multiport
+banaction_allports = nftables-allports
+
+[sshd]
+enabled = true
+```
+
+Password login is already off, so a guessed password would not get in anyway. fail2ban stops
+the same address from trying over and over: in its first 90 minutes (2026-12-08) it counted 44
+failed logins and banned one address.
