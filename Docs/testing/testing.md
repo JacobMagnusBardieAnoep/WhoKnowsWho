@@ -4,7 +4,7 @@
 
 | Type | Where | What it checks |
 |---|---|---|
-| Unit | `backend/queries_test.go` | `escapeLikePattern` and `searchPages`: matching on title and content, language filter, `%` taken literally, description shortened |
+| Unit | `backend/queries_test.go` | `cleanQuery` and `searchPages`: matching on title and content, word forms, ranking, quotes/`or`/minus, language filter, input PostgreSQL would reject, description shortened |
 | Integration | `backend/integration_test.go`, `backend/main_test.go` | Register → login → logout through the real router (`newMux`) on an `httptest` server, each test with its own throwaway PostgreSQL schema; register validation; `/api/search` without `q` |
 | End-to-end | `e2e/tests/selectors.spec.js` | A real browser (Playwright, Chromium) searches, registers, logs in and logs out by clicking the selectors the simulator uses |
 | API contract | `make spec-check` | The generated OpenAPI spec in `backend/docs/` matches the code |
@@ -31,5 +31,5 @@ npx playwright test
 - **More browsers:** our inputs and buttons are plain HTML that works the same in every browser, and each extra browser slows CI down.
 - **Smoke test after deploy:** `deploy.yaml` already waits for the app to answer before it tags a release. A fuller check is tracked in #80.
 - **Weather:** it calls an external API, so testing it needs a fake version of that API. Weather isn't part of the simulation.
-- **Fuzz and mutation testing:** our input handling is small (`?` placeholders and `escapeLikePattern`), so there is little for them to find.
+- **Fuzz and mutation testing:** our input handling is small (query placeholders and `cleanQuery`), so there is little for them to find.
 - **Visual regression:** the design may change freely. Only the selectors must stay, and the end-to-end test covers those.

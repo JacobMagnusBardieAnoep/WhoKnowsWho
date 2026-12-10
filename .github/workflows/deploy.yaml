@@ -176,6 +176,12 @@ jobs:
             # the old app again and the deploy stops here, with the site still on SQLite.
             bash scripts/migrate-sqlite-to-postgres.sh "$DATA_MOUNT/whoknows.db"
 
+            # Apply new database migrations (migrations/apply.sh) before anything is replaced.
+            # If one fails, the deploy stops here with the old app still running. Left to
+            # `compose up` alone, a failed migration leaves the new app container created but
+            # never started, and the site down.
+            docker compose run --rm -T migrate < /dev/null
+
             docker compose up -d --no-build --remove-orphans
 
             # Make nginx use the nginx.conf from this deploy. A reload is not enough when the

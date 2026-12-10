@@ -99,7 +99,7 @@ func serveRootPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Only hit the database once the user has pressed Search (the URL has a q parameter).
-	// An empty search (?q=) lists every page, because the empty pattern matches all of them;
+	// An empty search (?q=) lists every page (searchPages does that for an empty query);
 	// a plain visit to / with no q parameter shows no results.
 	var results []SearchResult
 	if r.URL.Query().Has("q") {

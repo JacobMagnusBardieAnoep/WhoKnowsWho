@@ -9,7 +9,7 @@ The switch is part of the normal deploy of the release that contains the Postgre
 "Start the stack on the VM" step in `deploy.yaml` runs
 [`scripts/migrate-sqlite-to-postgres.sh`](../../scripts/migrate-sqlite-to-postgres.sh), which:
 
-1. Starts the `db` service. On its first start it creates the tables from `migrations/`.
+1. Starts the `db` service and runs the `migrate` service, which creates the tables from `migrations/`.
 2. Stops the old app, which still writes to SQLite, so nobody can register after the copy is taken.
 3. Copies the pages and the users into PostgreSQL. Users keep their ids, because the session
    cookie of a logged-in user holds the id. Each table is one transaction, rolled back unless
@@ -68,10 +68,19 @@ Restore a backup into the live database (this replaces all data):
 ```bash
 cd /srv/whoknows && export ENV_FILE=/srv/whoknows/.env
 docker compose stop app
+docker compose exec -T db psql -U postgres -c "DROP TABLE IF EXISTS schema_migrations"
 sudo cat /home/azureuser/backups/whoknows/whoknows-<timestamp>.dump |
   docker compose exec -T db pg_restore -h 127.0.0.1 -U postgres --clean --if-exists --no-owner --dbname postgres
+docker compose run --rm migrate
 docker compose start app
 ```
+
+The two extra lines keep the tables and the list of applied migrations in step. A backup holds
+the tables as they were when it was taken. Without the `DROP`, a backup from before a migration
+would bring back the old tables while `schema_migrations` still says the migration is applied,
+and the app would fail on the missing column. With it, the list comes from the backup itself
+(or is rebuilt, for a backup from before `schema_migrations` existed), and `migrate` then applies
+whatever the restored database is missing. See [`migrations.md`](migrations.md).
 
 ## Rehearsal (2026-12-08, local)
 

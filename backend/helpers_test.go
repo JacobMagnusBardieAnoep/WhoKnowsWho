@@ -104,8 +104,8 @@ func withSearchPath(t *testing.T, databaseURL, schemaName string) string {
 	return u.String()
 }
 
-// applyMigrations runs every migration file in name order, which is the order the postgres container
-// applies them in on its first start, because each name starts with a timestamp.
+// applyMigrations runs every migration file in name order, which is the order migrations/apply.sh
+// applies them in, because each name starts with a timestamp.
 func applyMigrations(t *testing.T, conn *sql.DB) {
 	t.Helper()
 	// os.DirFS can only open files inside migrationsDir, whatever name it is given

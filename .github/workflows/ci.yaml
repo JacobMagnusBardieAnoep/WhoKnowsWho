@@ -138,12 +138,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Creates the tables the same way the compose db service does on its first start
+      # Creates the tables with the same script the compose migrate service runs
       - name: Apply database migrations
-        run: |
-          for f in migrations/*.sql; do
-            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
-          done
+        run: sh migrations/apply.sh
       # Playwright starts the app with `go run .` (see e2e/playwright.config.js)
       - uses: actions/setup-go@v7
         with:
