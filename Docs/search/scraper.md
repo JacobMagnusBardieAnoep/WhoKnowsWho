@@ -47,7 +47,7 @@ searches that found nothing.
 | Football: "lyngby - fc nordsjælland", "premier league", "premier league kampe", "la liga", "aston villa - everton", "tottenham - fulham", "stadion" | The clubs, leagues and Stadium on English Wikipedia (9). "livescore" has no article |
 | Danish news and people: "b.t. nyheder", "ekstrabladet", "anja andersen", "helle thomsen", "anders holch povlsen", "simone biles", "disney plus", "skeleton" | The matching English Wikipedia articles (8) |
 | Danish words with no good English page: "sygdom", "kollision", "stadion", "den store julefortælling" | Danish Wikipedia articles (4) |
-| "What is the best programming language for X?" and the topics around it (security, data, cloud, mobile, games) | Programming and computing articles (25) |
+| "What is the best programming language for X?" and the topics around it (security, data, cloud, mobile, games) | Programming and computing articles (23). Cryptography and Solidity are left out: the legacy pages already have those titles |
 
 Why mostly English Wikipedia: the simulator never sends a `language` parameter, and the API
 defaults to `en`. A Danish page is therefore only found by searches that ask for `language=da`,
@@ -109,7 +109,8 @@ The VM has 887 MB of RAM, with about 320 MB free while the app, PostgreSQL, ngin
 and Grafana run. A permanent crawler would take memory all the time for work that takes
 minutes. The scraper holds one page at a time (at most 5 MB, a few tens of MB once parsed), at
 most `-max-pages` URLs in its queue, and one database connection. When it ends, the memory is
-free again.
+free again. Measured on 2026-12-15 (built binary, all seeds into a local database): 36 MB at
+most, 47 pages in 46 seconds. `compose.yaml` caps the container at 128 MB.
 
 | Alternative | Why not |
 |---|---|
