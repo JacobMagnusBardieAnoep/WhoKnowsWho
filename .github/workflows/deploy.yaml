@@ -87,7 +87,9 @@ jobs:
       # Each VM gets compose.yaml plus its own compose.<role>.yaml, which reuses the services in
       # compose.yaml. The .env on each VM sets COMPOSE_FILE, so `docker compose` there always
       # uses that VM's file, also for scripts and debugging by hand.
-      # Order: database first (the server's migrate needs it), then the server, then monitoring.
+      # Order: database first (the server's migrate needs it), then monitoring, then the server
+      # last, so that a failure on database or monitoring stops the deploy before the public site
+      # changes.
       # ==========================================================================================
 
       # ---------------------------------------------------------------- database VM
@@ -152,6 +154,71 @@ jobs:
             sudo install -m 755 /srv/whoknows/scripts/backup-db.sh /usr/local/bin/backup-db.sh
             sudo install -m 644 -o root -g root /srv/whoknows/scripts/whoknows-backup.cron /etc/cron.d/whoknows-backup
             docker compose up -d --wait --no-build --remove-orphans < /dev/null
+            docker image prune -f
+
+      # ---------------------------------------------------------------- monitoring VM
+      # Before the server: if this fails, the deploy stops while the old app is still running.
+      #
+      # Grafana is public, so it must never start with the default admin/admin. Single quotes
+      # stop compose from reading $ in the password, so the password can't contain a '.
+      # Grafana only reads it on its first start; after that it lives in the grafana-data
+      # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
+      - name: "Monitoring: write .env"
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        with:
+          host: ${{ env.MONITORING_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          envs: GRAFANA_ADMIN_PASSWORD,SERVER_IP,MONITORING_IP
+          script: |
+            set -e
+            sudo mkdir -p /srv/whoknows
+            sudo chown "$(id -un):" /srv/whoknows
+            umask 077
+            cd /srv/whoknows
+
+            printf "COMPOSE_FILE=compose.monitoring.yaml\nSERVER_IP=%s\nMONITORING_IP=%s\n" \
+              "$SERVER_IP" "$MONITORING_IP" > .env.new
+            mv .env.new .env
+
+            test -n "$GRAFANA_ADMIN_PASSWORD"
+            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
+            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
+            mv grafana.env.new grafana.env
+
+      - name: "Monitoring: copy files"
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
+        with:
+          host: ${{ env.MONITORING_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          source: "compose.yaml,compose.monitoring.yaml,monitoring"
+          target: /srv/whoknows
+
+      - name: "Monitoring: start Prometheus and Grafana"
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ env.MONITORING_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          script: |
+            set -e
+            cd /srv/whoknows
+            docker compose up -d --no-build --remove-orphans < /dev/null
+            # prometheus.yml and the Grafana provisioning are mounted files: restart so a changed
+            # file is read (same reason as the nginx restart on the server)
+            docker compose restart prometheus grafana < /dev/null
             docker image prune -f
 
       # ---------------------------------------------------------------- server VM
@@ -268,81 +335,6 @@ jobs:
             done
             docker compose logs --tail 30 < /dev/null
             exit 1
-
-      # ---------------------------------------------------------------- monitoring VM
-      # The monitoring VM is a Spot VM that Google may have stopped. The site is already deployed
-      # and checked above, so a failure from here on shows as a failed step but does not fail the
-      # deploy or block the release. Start the VM again with:
-      #   gcloud compute instances start core-infra-monitoring --zone europe-north1-a
-      #
-      # Grafana is public, so it must never start with the default admin/admin. Single quotes
-      # stop compose from reading $ in the password, so the password can't contain a '.
-      # Grafana only reads it on its first start; after that it lives in the grafana-data
-      # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
-      - name: "Monitoring: write .env"
-        id: monitoring_env
-        continue-on-error: true
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
-        env:
-          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-        with:
-          host: ${{ env.MONITORING_IP }}
-          username: ${{ secrets.GCP_VM_USER }}
-          key: ${{ secrets.GCP_VM_SSH_KEY }}
-          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
-          proxy_username: ${{ secrets.GCP_VM_USER }}
-          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
-          envs: GRAFANA_ADMIN_PASSWORD,SERVER_IP,MONITORING_IP
-          script: |
-            set -e
-            sudo mkdir -p /srv/whoknows
-            sudo chown "$(id -un):" /srv/whoknows
-            umask 077
-            cd /srv/whoknows
-
-            printf "COMPOSE_FILE=compose.monitoring.yaml\nSERVER_IP=%s\nMONITORING_IP=%s\n" \
-              "$SERVER_IP" "$MONITORING_IP" > .env.new
-            mv .env.new .env
-
-            test -n "$GRAFANA_ADMIN_PASSWORD"
-            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
-            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
-            mv grafana.env.new grafana.env
-
-      - name: "Monitoring: copy files"
-        id: monitoring_copy
-        if: steps.monitoring_env.outcome == 'success'
-        continue-on-error: true
-        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
-        with:
-          host: ${{ env.MONITORING_IP }}
-          username: ${{ secrets.GCP_VM_USER }}
-          key: ${{ secrets.GCP_VM_SSH_KEY }}
-          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
-          proxy_username: ${{ secrets.GCP_VM_USER }}
-          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
-          source: "compose.yaml,compose.monitoring.yaml,monitoring"
-          target: /srv/whoknows
-
-      - name: "Monitoring: start Prometheus and Grafana"
-        if: steps.monitoring_copy.outcome == 'success'
-        continue-on-error: true
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
-        with:
-          host: ${{ env.MONITORING_IP }}
-          username: ${{ secrets.GCP_VM_USER }}
-          key: ${{ secrets.GCP_VM_SSH_KEY }}
-          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
-          proxy_username: ${{ secrets.GCP_VM_USER }}
-          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
-          script: |
-            set -e
-            cd /srv/whoknows
-            docker compose up -d --no-build --remove-orphans < /dev/null
-            # prometheus.yml and the Grafana provisioning are mounted files: restart so a changed
-            # file is read (same reason as the nginx restart on the server)
-            docker compose restart prometheus grafana < /dev/null
-            docker image prune -f
 
   # Tags and publishes a GitHub Release for every release PR merged into main.
   # The version comes from the PR title ("release: vX.Y.Z", see

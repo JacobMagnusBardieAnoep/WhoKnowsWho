@@ -51,19 +51,13 @@ POSTGRES_PASSWORD=x SERVER_IP=10.0.2.10 DATABASE_IP=10.0.2.12 MONITORING_IP=10.0
 
 1. **Database**: writes `.env`, copies the files, installs the backup cron job and starts
    PostgreSQL. It waits until PostgreSQL is healthy.
-2. **Server**: writes `.env`, copies the files, validates `nginx.conf`, runs the migrations
-   against the database VM, starts nginx and the app, then checks that the site answers.
-3. **Monitoring**: writes `.env` and `grafana.env`, copies the files and starts Prometheus and
+2. **Monitoring**: writes `.env` and `grafana.env`, copies the files and starts Prometheus and
    Grafana.
+3. **Server**: writes `.env`, copies the files, validates `nginx.conf`, runs the migrations
+   against the database VM, starts nginx and the app, then checks that the site answers.
 
-The monitoring VM is a Spot VM: Google may stop it at any time, and it stays stopped until it is
-started again. If its steps fail, the deploy still succeeds and the release is still created,
-because the site was already deployed and checked. The site keeps working while monitoring is
-down; only `/grafana/` returns 502. To start it again:
-
-```bash
-gcloud compute instances start core-infra-monitoring --zone europe-north1-a
-```
+A failed step on any VM stops the deploy, and no release is created. The server goes last, so a
+failure on the database or monitoring VM stops the deploy while the old app is still serving.
 
 ### GitHub secrets
 
