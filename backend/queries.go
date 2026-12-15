@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -161,6 +163,38 @@ func searchPages(ctx context.Context, q, language string) ([]SearchResult, error
 		 LIMIT $5`,
 		descriptionMaxLen, searchConfig(language), prefixes, language, maxSearchResults,
 	)
+}
+
+// Where a logged search came from, stored in search_log.source
+const (
+	searchSourcePage = "page" // the search page, GET /?q=
+	searchSourceAPI  = "api"  // GET /api/search
+)
+
+const (
+	maxLoggedLanguageLen = 16              // the language parameter is free text; longer values are cut
+	searchLogTimeout     = 2 * time.Second // a slow database must not hold up the search response long
+)
+
+// logSearch stores one answered search in search_log: what was searched, in which language,
+// where from and how many results it found, but nothing about who searched. Searches that
+// failed are not logged, as their result count would say "nothing found" when the search
+// never ran. Writing the row can fail without failing the search: the error is only logged.
+func logSearch(ctx context.Context, q, language, source string, resultCount int) {
+	// The row is written even if the user has already closed the page
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), searchLogTimeout)
+	defer cancel()
+
+	language = cleanQuery(language)
+	if runes := []rune(language); len(runes) > maxLoggedLanguageLen {
+		language = string(runes[:maxLoggedLanguageLen])
+	}
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO search_log (query, language, result_count, source) VALUES ($1, $2, $3, $4)`,
+		cleanQuery(q), language, resultCount, source,
+	); err != nil {
+		log.Printf("log search: %v", err)
+	}
 }
 
 // prefixQuery turns "comp lang" into "comp:* & lang:*", a to_tsquery that matches pages with a
