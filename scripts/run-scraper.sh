@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Runs the scraper once on the VM: fetches the pages in backend/cmd/scraper/seeds.txt and stores
-# them in the database, then exits. Flags are passed on to the scraper (see -h).
+# Runs the scraper once on the VM, then exits. With no flags it reads the search log and fetches
+# the Wikipedia articles for the searches that found nothing. Flags are passed on to the scraper
+# (see -h). The nightly workflow .github/workflows/scrape.yaml runs it the same way.
 #
-# Usage, from /srv/whoknows (compose.yaml is there):
-#   scripts/run-scraper.sh -dry-run                     # fetch and print, write nothing
-#   scripts/run-scraper.sh                              # the seed pages only
-#   scripts/run-scraper.sh -max-pages 50 -depth 1       # seeds plus links on them, 50 pages at most
-#   scripts/run-scraper.sh -h                           # all flags
+# Usage, from any directory (the script changes to /srv/whoknows, where compose.yaml is):
+#   scripts/run-scraper.sh -dry-run                # show what it would fetch, write nothing
+#   scripts/run-scraper.sh                         # the articles for the searches that found nothing
+#   scripts/run-scraper.sh -seeds builtin          # the hand-picked list from 2026-12-15 instead
+#   scripts/run-scraper.sh -h                      # all flags
 set -euo pipefail
 
 compose_dir="${COMPOSE_DIR:-/srv/whoknows}"
@@ -24,4 +25,7 @@ fi
 APP_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$app_container")
 export APP_IMAGE
 
-exec docker compose run --rm scraper "$@"
+# -T: no terminal when there is none to give, as in the nightly workflow's SSH session
+tty_flag=()
+[ -t 0 ] || tty_flag=(-T)
+exec docker compose run --rm "${tty_flag[@]}" scraper "$@"

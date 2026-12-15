@@ -40,6 +40,10 @@ func extractPage(body []byte, pageURL *url.URL) (*page, error) {
 		return nil, &skipError{reason: reasonLanguage}
 	}
 
+	if isDisambiguation(doc) {
+		return nil, &skipError{reason: reasonDisambig}
+	}
+
 	title := pageTitle(doc)
 	if title == "" {
 		return nil, &skipError{reason: reasonNoTitle}
@@ -60,6 +64,15 @@ func extractPage(body []byte, pageURL *url.URL) (*page, error) {
 		Content:  text,
 		Links:    pageLinks(root, pageURL),
 	}, nil
+}
+
+// isDisambiguation reports whether the page is a MediaWiki disambiguation page ("Python may
+// refer to: ..."). It lists other pages instead of answering anything, so it is not stored.
+// MediaWiki marks one with <meta property="mw:PageProp/disambiguation">.
+func isDisambiguation(doc *html.Node) bool {
+	return findFirst(doc, func(n *html.Node) bool {
+		return n.DataAtom == atom.Meta && attr(n, "property") == "mw:PageProp/disambiguation"
+	}) != nil
 }
 
 // languageOf maps an <html lang> value to a language the database accepts, or "".

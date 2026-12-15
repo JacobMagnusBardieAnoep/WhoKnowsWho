@@ -1,0 +1,41 @@
+name: Scrape
+
+# Every night the scraper reads the search log and fetches the Wikipedia articles for the
+# searches that found nothing (Docs/search/scraper.md). It runs on the VM, inside the app image
+# that is live there, so it is always the deployed version of the scraper and the database never
+# has to be reachable from outside.
+#
+# While the VM is paused (between the semester and the exam simulation), turn the schedule off
+# so it does not fail every night:  gh workflow disable scrape.yaml  (and enable to turn it on).
+
+on:
+  schedule:
+    - cron: "30 4 * * *" # 04:30 UTC, after the nightly database backup at 03:00
+  workflow_dispatch:
+
+# No token permissions: the job only uses the VM's SSH secrets
+permissions: {}
+
+# One run at a time. Not the deploy's concurrency group: a queued scrape would cancel a
+# waiting deploy there.
+concurrency:
+  group: scrape-production
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The flags spell out the rules, and make an older scraper (without them) fail loudly
+      # instead of doing something else. Up to 50 guesses a night at one request per second.
+      - name: Run the scraper on the VM
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.AZURE_VM_HOST }}
+          username: ${{ secrets.AZURE_VM_USER }}
+          key: ${{ secrets.AZURE_VM_SSH_KEY }}
+          command_timeout: 15m
+          script: |
+            set -e
+            bash /srv/whoknows/scripts/run-scraper.sh -days 30 -min-searches 2 -max-pages 50 < /dev/null
