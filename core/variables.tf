@@ -6,26 +6,26 @@ variable "project_id" {
 variable "prefix" {
   description = "Prefix used in the names of all resources (lowercase letters, digits and hyphens)"
   type        = string
-  default     = "core-infra"
+  default     = "core"
 }
 
 variable "region" {
-  description = "The Google Cloud region. The free e2-micro is only free in us-west1, us-central1 and us-east1"
+  description = "The Google Cloud region. Finland (europe-north1)."
   type        = string
-  default     = "us-central1"
+  default     = "europe-north1"
 }
 
 variable "zone" {
   description = "The zone in the region that the VMs run in"
   type        = string
-  default     = "us-central1-a"
+  default     = "europe-north1-a"
 }
 
 variable "vms" {
   description = <<-EOT
     The three VMs. machine_type: e2-micro (2 shared vCPU, 1 GB) is cheapest, e2-small has 2 GB.
     spot: much cheaper, but Google can stop the VM at any time (it stays stopped until you start it).
-    The free tier covers one standard (non-spot) e2-micro and 30 GB standard disk in total.
+    The free tier (US REGION ONLY) covers one standard (non-spot) e2-micro and 30 GB standard disk in total.
   EOT
   type = map(object({
     machine_type = string
@@ -34,21 +34,21 @@ variable "vms" {
     private_ip   = string
   }))
   default = {
-    # Free tier e2-micro: nginx + the app
+    # Nginx + the app
     server = {
       machine_type = "e2-micro"
       spot         = false
       disk_size_gb = 10
       private_ip   = "10.0.2.10"
     }
-    # Prometheus + Grafana: fine to be interrupted now and then, so spot
+    # Prometheus + Grafana
     monitoring = {
       machine_type = "e2-micro"
       spot         = false
       disk_size_gb = 10
       private_ip   = "10.0.2.11"
     }
-    # PostgreSQL: never spot, the database must stay up
+    # PostgreSQL
     database = {
       machine_type = "e2-micro"
       spot         = false

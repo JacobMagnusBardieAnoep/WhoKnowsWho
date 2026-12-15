@@ -35,15 +35,15 @@ locals {
 # ==============================================================================================
 
 # GCP has no resource groups: everything lives in the project.
-resource "google_compute_network" "core_infra" {
+resource "google_compute_network" "core" {
   name                    = "${var.prefix}-vpc"
   auto_create_subnetworks = false
 }
 
-resource "google_compute_subnetwork" "core_infra" {
+resource "google_compute_subnetwork" "core" {
   name          = "${var.prefix}-internal"
   region        = var.region
-  network       = google_compute_network.core_infra.id
+  network       = google_compute_network.core.id
   ip_cidr_range = "10.0.2.0/24"
 }
 
@@ -58,21 +58,21 @@ resource "google_compute_address" "server" {
 
 # Cloud NAT lets the private VMs reach the internet (apt, docker pull)
 # without having a public IP of their own. Nothing can connect in through it.
-resource "google_compute_router" "core_infra" {
+resource "google_compute_router" "core" {
   name    = "${var.prefix}-router"
   region  = var.region
-  network = google_compute_network.core_infra.id
+  network = google_compute_network.core.id
 }
 
-resource "google_compute_router_nat" "core_infra" {
+resource "google_compute_router_nat" "core" {
   name                               = "${var.prefix}-nat"
-  router                             = google_compute_router.core_infra.name
+  router                             = google_compute_router.core.name
   region                             = var.region
   nat_ip_allocate_option             = "AUTO_ONLY"
   source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
 
   subnetwork {
-    name                    = google_compute_subnetwork.core_infra.id
+    name                    = google_compute_subnetwork.core.id
     source_ip_ranges_to_nat = ["ALL_IP_RANGES"]
   }
 }
@@ -85,7 +85,7 @@ resource "google_compute_router_nat" "core_infra" {
 # Internet -> server: nginx (HTTP/HTTPS) and the app's API
 resource "google_compute_firewall" "server_web" {
   name          = "${var.prefix}-allow-web"
-  network       = google_compute_network.core_infra.name
+  network       = google_compute_network.core.name
   direction     = "INGRESS"
   priority      = 100
   source_ranges = ["0.0.0.0/0"]
@@ -100,7 +100,7 @@ resource "google_compute_firewall" "server_web" {
 # You -> server: SSH
 resource "google_compute_firewall" "server_ssh" {
   name          = "${var.prefix}-allow-ssh"
-  network       = google_compute_network.core_infra.name
+  network       = google_compute_network.core.name
   direction     = "INGRESS"
   priority      = 1000
   source_ranges = [var.ssh_source_range]
@@ -115,7 +115,7 @@ resource "google_compute_firewall" "server_ssh" {
 # server -> monitoring, database: SSH through the server as jump host
 resource "google_compute_firewall" "bastion_ssh" {
   name        = "${var.prefix}-allow-bastion-ssh"
-  network     = google_compute_network.core_infra.name
+  network     = google_compute_network.core.name
   direction   = "INGRESS"
   priority    = 1000
   source_tags = [local.tags.server]
@@ -130,7 +130,7 @@ resource "google_compute_firewall" "bastion_ssh" {
 # server (app), monitoring (postgres exporter) -> database: PostgreSQL
 resource "google_compute_firewall" "database_postgres" {
   name        = "${var.prefix}-allow-postgres"
-  network     = google_compute_network.core_infra.name
+  network     = google_compute_network.core.name
   direction   = "INGRESS"
   priority    = 100
   source_tags = [local.tags.server, local.tags.monitoring]
@@ -145,7 +145,7 @@ resource "google_compute_firewall" "database_postgres" {
 # monitoring (Prometheus) -> server, database: scrape metrics
 resource "google_compute_firewall" "monitoring_scrape" {
   name        = "${var.prefix}-allow-metrics"
-  network     = google_compute_network.core_infra.name
+  network     = google_compute_network.core.name
   direction   = "INGRESS"
   priority    = 100
   source_tags = [local.tags.monitoring]
@@ -160,7 +160,7 @@ resource "google_compute_firewall" "monitoring_scrape" {
 # server (nginx /grafana/) -> monitoring: Grafana
 resource "google_compute_firewall" "monitoring_grafana" {
   name        = "${var.prefix}-allow-grafana"
-  network     = google_compute_network.core_infra.name
+  network     = google_compute_network.core.name
   direction   = "INGRESS"
   priority    = 100
   source_tags = [local.tags.server]
@@ -191,7 +191,7 @@ resource "google_compute_instance" "server" {
   }
 
   network_interface {
-    subnetwork = google_compute_subnetwork.core_infra.id
+    subnetwork = google_compute_subnetwork.core.id
     network_ip = var.vms.server.private_ip
 
     access_config {
@@ -244,7 +244,7 @@ resource "google_compute_instance" "private" {
 
   # No access_config block = no public IP
   network_interface {
-    subnetwork = google_compute_subnetwork.core_infra.id
+    subnetwork = google_compute_subnetwork.core.id
     network_ip = each.value.private_ip
   }
 
@@ -261,7 +261,7 @@ resource "google_compute_instance" "private" {
   # Needs the server (jump host), the NAT (internet for apt) and the SSH rule before provisioning
   depends_on = [
     google_compute_instance.server,
-    google_compute_router_nat.core_infra,
+    google_compute_router_nat.core,
     google_compute_firewall.bastion_ssh,
   ]
 
@@ -279,4 +279,29 @@ resource "google_compute_instance" "private" {
       bastion_private_key = file(pathexpand(var.ssh_private_key_path))
     }
   }
+}
+
+# ==============================================================================================
+# Renames: the network resources were called core_infra. These tell Terraform to rename them in
+# the state instead of destroying and recreating them. Safe to delete after one apply.
+# ==============================================================================================
+
+moved {
+  from = google_compute_network.core_infra
+  to   = google_compute_network.core
+}
+
+moved {
+  from = google_compute_subnetwork.core_infra
+  to   = google_compute_subnetwork.core
+}
+
+moved {
+  from = google_compute_router.core_infra
+  to   = google_compute_router.core
+}
+
+moved {
+  from = google_compute_router_nat.core_infra
+  to   = google_compute_router_nat.core
 }

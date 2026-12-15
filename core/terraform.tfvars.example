@@ -6,7 +6,7 @@ project_id = "your-gcp-project-id"
 ssh_public_key_path  = "~/.ssh/coreinfra.pub"
 ssh_private_key_path = "~/.ssh/coreinfra"
 
-# Optional overrides
+# Optional overrides (Can explode billing if misconfigured lol)
 # region           = "europe-north1"
 # zone             = "europe-north1-a"
 # ssh_source_range = "1.2.3.4/32"
