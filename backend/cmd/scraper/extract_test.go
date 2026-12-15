@@ -154,6 +154,17 @@ func checkExtracted(t *testing.T, p *page, wantTitle, wantLang, wantText, notTex
 	}
 }
 
+func TestExtractSkipsDisambiguationPages(t *testing.T) {
+	// The marker MediaWiki puts on a disambiguation page (seen on en.wikipedia.org/wiki/Stadion)
+	html := `<html lang="en"><head><title>Stadion</title><meta property="mw:PageProp/disambiguation"></head>` +
+		`<body><h1>Stadion</h1><p>Stadion may refer to: ` + filler + `</p></body></html>`
+	_, err := extractPage([]byte(html), mustURL(t, "https://en.wikipedia.org/wiki/Stadion"))
+	var skip *skipError
+	if !errors.As(err, &skip) || skip.reason != reasonDisambig {
+		t.Errorf("err = %v, want a skip with reason %q", err, reasonDisambig)
+	}
+}
+
 func TestExtractSkips(t *testing.T) {
 	tests := []struct {
 		name       string

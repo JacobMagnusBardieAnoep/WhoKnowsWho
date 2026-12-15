@@ -163,7 +163,7 @@ func TestCrawlSeedsOnly(t *testing.T) {
 		reasonRobots:   2, // /private, and the redirect to it
 		reasonNotHTML:  1,
 		reasonOffHost:  1,
-		reasonStatus:   1,
+		reasonNotFound: 1,
 		reasonLanguage: 1,
 	}
 	if !reflect.DeepEqual(sum.skipped, wantSkipped) {

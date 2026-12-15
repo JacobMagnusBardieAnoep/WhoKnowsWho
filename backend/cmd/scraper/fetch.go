@@ -48,6 +48,8 @@ const (
 	reasonRobotsDown   = "robots.txt unavailable"
 	reasonFetchFailed  = "fetch failed"
 	reasonStatus       = "status is not 200"
+	reasonNotFound     = "not found (404)"
+	reasonDisambig     = "disambiguation page"
 	reasonNotHTML      = "not HTML"
 	reasonOffHost      = "redirected to another host"
 	reasonDuplicate    = "already fetched"
@@ -222,6 +224,9 @@ func (f *fetcher) fetchPage(ctx context.Context, u *url.URL) (*response, error) 
 	}
 	if resp.finalURL.Host != u.Host {
 		return nil, &skipError{reason: reasonOffHost}
+	}
+	if resp.status == http.StatusNotFound { // counted on its own: most guessed titles that miss end here
+		return nil, &skipError{reason: reasonNotFound}
 	}
 	if resp.status != http.StatusOK {
 		return nil, &skipError{reason: reasonStatus, detail: fmt.Sprint(resp.status)}

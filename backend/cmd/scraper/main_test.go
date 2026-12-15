@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,6 +21,40 @@ func TestDefaultSeedsAreValid(t *testing.T) {
 	for _, s := range seeds {
 		if !strings.HasPrefix(s, "https://en.wikipedia.org/") && !strings.HasPrefix(s, "https://da.wikipedia.org/") {
 			t.Errorf("unexpected seed host: %s", s)
+		}
+	}
+}
+
+func TestBuiltinSeeds(t *testing.T) {
+	seeds, err := chooseSeeds(t.Context(), options{seeds: builtinSeeds}, nil, io.Discard)
+	if err != nil {
+		t.Fatalf("chooseSeeds(builtin): %v", err)
+	}
+	want, _ := parseSeeds(defaultSeeds)
+	if !reflect.DeepEqual(seeds, want) {
+		t.Errorf("-seeds builtin gave %d URLs, want the %d in seeds.txt", len(seeds), len(want))
+	}
+}
+
+func TestSeedsFromSearchLog(t *testing.T) {
+	db := newTestDB(t)
+	for range 3 {
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO search_log (query, language, result_count, source)
+			VALUES ('la liga', 'en', 0, 'page'), ('what is the best language for iot?', 'en', 0, 'page')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	seeds, err := chooseSeeds(t.Context(), options{days: 30, minSearches: 2, maxPages: 10}, db, &out)
+	if err != nil {
+		t.Fatalf("chooseSeeds: %v", err)
+	}
+	if want := []string{wikipediaArticleBase + "La_Liga"}; !reflect.DeepEqual(seeds, want) {
+		t.Errorf("seeds = %v, want %v", seeds, want)
+	}
+	for _, want := range []string{"2 searches found nothing", "1 of them tried", `guess    "la liga" (3 searches) -> ` + wikipediaArticleBase + "La_Liga"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
 	}
 }
@@ -66,6 +102,9 @@ func TestRunExitCodes(t *testing.T) {
 		{"invalid seeds file", []string{"-seeds", bad, "-dry-run"}, noEnv, 1, "", "invalid seeds"},
 		{"missing seeds file", []string{"-seeds", filepath.Join(dir, "missing.txt"), "-dry-run"}, noEnv, 1, "", "read seeds"},
 		{"database url missing", []string{"-seeds", good}, noEnv, 1, "", "DATABASE_URL is not set"},
+		{"reading the search log needs the database, also in a dry run", []string{"-dry-run"}, noEnv, 1, "", "DATABASE_URL is not set"},
+		{"days must be at least 1", []string{"-days", "0"}, noEnv, 2, "", "must be at least 1"},
+		{"min-searches must be at least 1", []string{"-min-searches", "0"}, noEnv, 2, "", "must be at least 1"},
 		{"database unreachable", []string{"-seeds", good}, unreachable, 1, "", "connect to database"},
 	}
 	for _, tt := range tests {

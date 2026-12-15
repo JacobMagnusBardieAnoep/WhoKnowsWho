@@ -1,5 +1,7 @@
-# Seed pages for the scraper. Chosen from what the simulator searched for in the nginx access
-# log on the VM (6 days up to 2026-12-15; 59% of 2,167 searches found nothing).
+# The hand-picked seed pages, used with -seeds builtin. We chose them once, by hand, from what the
+# simulator searched for in the nginx access log on the VM (6 days up to 2026-12-15; 59% of
+# 2,167 searches found nothing), before the search log existed. Without -seeds, the scraper
+# chooses its pages itself from the search log.
 # Format: one URL per line. Lines starting with # are comments.
 
 # Football: "lyngby - fc nordsjælland", "premier league", "premier league kampe", "la liga",

@@ -1,30 +1,39 @@
 # Scraper
 
-A crawler that fetches selected web pages and stores them in the `pages` table, so the search
-engine can find them (assignment "Let them search").
+A crawler that fetches web pages and stores them in the `pages` table, so the search engine can
+find them (assignment "Let them search"). It decides what to fetch from the search log: every
+night it takes the searches that found nothing and fetches the Wikipedia articles for them. So
+the loop "users search → we log it → we scrape what was missing → the search finds it" runs
+without anyone in it.
 
 ## What it does
 
 `backend/cmd/scraper` is a separate command, built into the same Docker image as the app. One run:
 
-1. Reads the seed URLs from [`seeds.txt`](../../backend/cmd/scraper/seeds.txt) (46 pages, built
-   into the binary) or from the file given with `-seeds`.
+1. Chooses the start pages. By default from the search log (`search_log`, see
+   [search_logging.md](search_logging.md)): the Wikipedia articles for the searches that found
+   nothing ([how](#how-it-chooses-pages-by-itself)). With `-seeds builtin` it uses instead the
+   46 pages we picked by hand on 2026-12-15 ([`seeds.txt`](../../backend/cmd/scraper/seeds.txt),
+   built into the binary), and with `-seeds <file>` a list of URLs in a file.
 2. For every URL, in this order: checks `robots.txt` of the host, fetches the page, extracts
    language, title and text, and saves it.
-3. With `-depth 1` it also follows the links it found on the seed pages.
+3. With `-depth 1` it also follows the links it found on the start pages.
 4. Prints one line per URL (stored new, updated, or skipped with the reason) and a summary:
    fetched, inserted, updated, skipped per reason, duration.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-seeds` | built-in list | File with one URL per line, `#` starts a comment |
+| `-seeds` | (empty) | Empty: choose from the search log. `builtin`: the hand-picked list. Anything else: a file with one URL per line, `#` starts a comment |
+| `-days` | 30 | With no `-seeds`: look at the searches of the last this many days |
+| `-min-searches` | 2 | With no `-seeds`: only searches made at least this many times (one-off typos are left out) |
 | `-max-pages` | 100 | Most URLs to look at in total, stored or skipped |
-| `-depth` | 0 | 0 = only the seeds, 1 = the seeds and the links found on them |
+| `-depth` | 0 | 0 = only the start pages, 1 = also the links found on them |
 | `-delay` | 1s | Least time between two requests to the same host |
 | `-dry-run` | off | Fetch and extract, print title, language and length, write nothing |
 
-The database is read from `DATABASE_URL` (not needed with `-dry-run`). The scraper exits with a
-non-zero code if the database cannot be reached or the seeds file is invalid.
+The database is read from `DATABASE_URL`. It is needed to store pages, and to read the search log,
+so only `-dry-run` together with `-seeds` runs without it. The scraper exits with a non-zero code
+if the database cannot be reached or the seeds file is invalid.
 
 What is extracted from a page:
 
@@ -35,14 +44,74 @@ What is extracted from a page:
 | content | The paragraphs, `h2`, `h3` and list items inside `#mw-content-text`, else `<main>`, `<article>` or `<body>`. Scripts, styles, navigation, footers, tables, footnote markers, reference lists and navigation boxes are left out. Pages with less than 200 characters are skipped; the text is cut at 250,000 characters, which is all the full-text index reads anyway |
 | url | The final URL, after redirects |
 
-## Which pages and why
+A Wikipedia disambiguation page ("Stadion may refer to: ...", marked by MediaWiki with
+`<meta property="mw:PageProp/disambiguation">`) is skipped: it lists other pages instead of
+answering a search.
+
+## How it chooses pages by itself
+
+1. It reads the searches of the last 30 days (`-days`) from `search_log` that found nothing, in
+   English, made at least twice (`-min-searches`), most frequent first. A search that now
+   matches a page (because a page was added since) is left out, so the same search is not
+   fetched again.
+2. For each, it guesses the English Wikipedia article: the words with a capital first letter,
+   joined by `_`. `premier league` becomes `https://en.wikipedia.org/wiki/Premier_League`.
+   Wikipedia redirects other spellings (`Disney_Plus` gives the article "Disney+"). Searches of
+   more than four words, questions, and searches with no letters are not guessed: they are
+   sentences, not titles.
+3. Each guess goes through the normal crawl: robots.txt, fetch, extract, store. A guess that
+   misses is skipped as "not found (404)", a disambiguation page as "disambiguation page".
+4. It prints every guess with the search and how often it was made, so the run's log shows why
+   each page was fetched.
+
+Only English: the simulator never sends a `language`, so the API answers in English and an
+English page is what it can find.
+
+### Why guess the title and not use Wikipedia's search
+
+Wikipedia has a search API, which would find a page for almost every search. But it is under
+`/w/` and `/api/`, which Wikipedia's robots.txt closes to crawlers (its own comment: friendly
+bots are welcome on article pages, not on dynamically generated pages). The API is meant for
+programs, under Wikimedia's API rules, so using it would not be wrong, but this scraper promises
+to follow robots.txt for every request. Guessing the title only ever asks for article pages under
+`/wiki/`, which robots.txt allows.
+
+We measured both on the 40 most frequent English searches that found nothing (2026-12-15):
+
+| | Article found | Wrong page | Nothing |
+|---|---|---|---|
+| Title guess | 9 | 0 (2 disambiguation pages, skipped) | 29 |
+| Wikipedia's search API, first hit | about 15 | about 20: "find my audio twin" → Twin Peaks, "sygdom" → I Swear (film), "what is the best programming language for ethical hacking?" → Claude (AI), "livescore" → 2026–27 Ghana Premier League | 1 |
+
+A wrong page is worse than none: it shows up as a search result for words it does not answer.
+The title guess finds fewer pages, but every page it finds is the one the search named.
+
+### What it achieves
+
+Measured in a local copy of production as it was before the scraper (the 51 legacy pages and
+the 2,167 searches the simulator made, put into `search_log`), then the scraper in automatic
+mode against the real Wikipedia, then every search replayed against the app:
+
+| | Searches that found nothing |
+|---|---|
+| Before (51 legacy pages) | 59% |
+| Automatic mode: 30 guesses, 11 articles stored, 30 seconds | 44% |
+| Automatic mode with the any-word fallback (#179) | **10%** (3% of the different searches) |
+| For comparison: the hand-picked list with the fallback | 8% (2%) |
+
+The hand-picked list does a little better because a person can also choose pages for questions
+("what is the best programming language for cloud computing?") and match fixtures ("aston villa
+- everton"). But it is only as good as the day it was made, and the automatic mode keeps up with
+the searches without anyone redoing the analysis.
+
+## The first list, picked by hand
 
 The simulator's searches are the only real demand data we have. The nginx access log on the VM
 holds 2,167 searches over 6 days (up to 2026-12-15). **59% of them found nothing**, because the
 `pages` table only had the 51 legacy articles. The seeds are pages that answer the most frequent
-searches that found nothing. **We chose them by hand, once (2026-12-15), from that log**: the
-scraper itself does not know what people search, it fetches the list it is given. See
-"Limitations" for what it would take to let the scraper choose.
+searches that found nothing. We chose them by hand, once (2026-12-15), from that log, before
+the search log existed. The list stays in the binary as `-seeds builtin`, for a first run while
+the search log is still empty.
 
 | Searches in the log | Seeds |
 |---|---|
@@ -80,33 +149,42 @@ Locally, without a database (nothing is written, this is the safe first try):
 
 ```bash
 cd backend
-go run ./cmd/scraper -dry-run -max-pages 5
+go run ./cmd/scraper -seeds builtin -dry-run -max-pages 5
 ```
 
-Locally, into the compose database (`docker compose up -d db migrate` first):
+Locally, into the compose database (`docker compose up -d db migrate` first). Without `-seeds`
+it reads the local search log, so search a few times in the local app first:
 
 ```bash
 cd backend
-DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable' \
-  go run ./cmd/scraper -max-pages 20 -depth 1
+export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable'
+go run ./cmd/scraper -dry-run        # which articles it would fetch, nothing is written
+go run ./cmd/scraper                 # fetch and store them
 ```
 
 On the VM, from any directory (the script changes to `/srv/whoknows`). It runs the image of the
 running app, so it needs no source code and no build:
 
 ```bash
-bash scripts/run-scraper.sh -dry-run
-bash scripts/run-scraper.sh                          # the 46 seed pages
-bash scripts/run-scraper.sh -max-pages 50 -depth 1   # seeds plus links on them, 50 pages at most
+bash scripts/run-scraper.sh -dry-run           # which articles it would fetch
+bash scripts/run-scraper.sh                    # fetch the articles for the searches that found nothing
+bash scripts/run-scraper.sh -seeds builtin     # the hand-picked list (a first run on an empty search log)
 ```
+
+Every night the workflow [`scrape.yaml`](../../.github/workflows/scrape.yaml) does the second
+line for you (04:30 UTC, after the database backup), and it can be started by hand under
+Actions → Scrape → Run workflow. Each run's output, with every guess and why it was made, is in
+the workflow's log. While the VM is paused, turn the schedule off with
+`gh workflow disable scrape.yaml` (and `enable` when the VM runs again), or it fails every night.
 
 Running it again is safe: a page that is already stored is updated, not duplicated.
 `docker compose up` never starts the scraper, because its service is in the `tools` profile.
 
 ## Where it runs and why
 
-On demand, on the VM, as a container that is started for one run and removed when it ends
-(`docker compose run --rm scraper`). It is not a permanent service.
+On the VM, as a container that is started for one run and removed when it ends
+(`docker compose run --rm scraper`). It is not a permanent service. A scheduled GitHub Actions
+workflow starts it every night over SSH, the same way the deploy reaches the VM.
 
 The VM has 887 MB of RAM, with about 320 MB free while the app, PostgreSQL, nginx, Prometheus
 and Grafana run. A permanent crawler would take memory all the time for work that takes
@@ -119,7 +197,8 @@ most, 47 pages in 46 seconds. `compose.yaml` caps the container at 128 MB.
 |---|---|
 | Run it on a laptop against the production database through an SSH tunnel | Needs a person with the SSH key and an open tunnel every time, and the production database credentials on a personal machine. The VM already has both |
 | A separate VM for crawling | Costs money and one more machine to patch, for a job that runs for a few minutes |
-| A scheduled GitHub Action | The runner would need the database reachable from the internet, or an SSH tunnel with the VM's key. Today the database port is only open on localhost |
+| Run the scraper on a GitHub runner | The runner would need the database reachable from the internet, or an SSH tunnel with the VM's key. Today the database port is only open on localhost. So the workflow only starts it on the VM |
+| A cron job on the VM (as the database backup is) | Works, but a cron job's output is only on the VM, and a failure goes unnoticed. In GitHub Actions every run's log is kept, a failed run shows in red and e-mails the person who scheduled it, the schedule is in the repository and changes through a reviewed PR, and anyone in the group can start a run with a button |
 
 ## Scalability
 
@@ -145,20 +224,18 @@ How it would scale further, if the number of pages had to grow by orders of magn
 
 ## Limitations
 
-- One goroutine, one request at a time. Fine for 46 pages (a minute or two at one request per
-  second per host), too slow for millions.
-- No sitemap support: pages are found from the seeds and their links only.
+- One goroutine, one request at a time. Fine for 50 pages a night (under a minute at one
+  request per second), too slow for millions.
+- No sitemap support: pages are found from the start pages and their links only.
 - No JavaScript rendering: a page that builds its text in the browser gives too little text and
   is skipped.
 - Only UTF-8 pages in Danish or English are stored.
-- The seed list is a one-off, hand-made choice. When the searches change, someone has to look
-  at the searches that found nothing again (`scripts/search-stats.sql` once search logging, #175,
-  is live) and update `seeds.txt`. Letting the scraper do this itself means turning a search into
-  a page URL, and the obvious tool, Wikipedia's search API, sits under `/w/` and `/api/`, which
-  its robots.txt closes to crawlers (the API is meant for programs under Wikimedia's own API
-  rules, but this scraper promises to follow robots.txt for every request). Guessing the article
-  from the words (`premier league` → `/wiki/Premier_League`) is allowed but often misses or lands
-  on a disambiguation page.
+- The automatic mode only finds a page when the search is an article title. Questions, match
+  fixtures ("aston villa - everton") and Danish words (on English Wikipedia) stay without a
+  page. A search that is not an article is guessed again every night until it drops out of the
+  last 30 days: one request each, at most 50 a night.
+- It learns nothing while nobody searches: the search log only fills while the site has users,
+  so between the semester and the exam simulation it has nothing new to fetch.
 - Titles must be unique in `pages`. A page whose title is already used by another URL (for
   example one of the 51 legacy articles) is skipped with the reason "title already used".
 - Link following only keeps links on the same host, without query string, and without a colon in
