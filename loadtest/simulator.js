@@ -2,8 +2,12 @@
 // simulator's busiest rate and then at multiples of it, to see how far the VM goes.
 // How to run it and what the results mean: Docs/monitoring/load_test.md.
 //
-//   docker run --rm -i -v "$PWD/loadtest:/lt:ro" grafana/k6 run \
-//     -e BASE_URL=https://whoknows.swag.dk -e PROFILE=full /lt/simulator.js
+//   docker run --rm -i --network host --user "$(id -u):$(id -g)" \
+//     -v "$PWD/loadtest:/lt:ro" -v "$PWD/out:/out" grafana/k6 run \
+//     -e BASE_URL=https://whoknows.swag.dk -e PROFILE=full --summary-export /out/summary.json /lt/simulator.js
+//
+// --network host: on some machines a container on Docker's default network cannot reach the
+// site at all, and every request times out. --user: k6 can then write the summary to out/.
 
 import http from 'k6/http';
 import { check } from 'k6';
@@ -95,6 +99,8 @@ export const options = {
     Object.fromEntries(STEPS.map(([name]) => [`http_req_duration{step:${name}}`, ['p(95)<6000']])),
     Object.fromEntries(STEPS.map(([name]) => [`http_req_failed{step:${name}}`, ['rate<0.05']])),
   ),
+  // setup() registers the login users one by one; bcrypt makes each take a moment on the VM
+  setupTimeout: '2m',
   summaryTrendStats: ['avg', 'med', 'p(90)', 'p(95)', 'p(99)', 'max', 'count'],
   userAgent: 'WhoKnowsLoadTest/1.0 (+https://github.com/JacobMagnusBardieAnoep/WhoKnowsWho)',
 };
