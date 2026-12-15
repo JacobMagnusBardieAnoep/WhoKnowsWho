@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is ignored by git.
+project_id = "your-gcp-project-id"
+
+# SSH key pair for the VMs (no passphrase: the provisioner cannot unlock it)
+# Create one with: ssh-keygen -t ed25519 -f ~/.ssh/coreinfra -N ""
+ssh_public_key_path  = "~/.ssh/coreinfra.pub"
+ssh_private_key_path = "~/.ssh/coreinfra"
+
+# Optional overrides
+# region           = "us-central1"
+# zone             = "us-central1-a"
+# ssh_source_range = "1.2.3.4/32"
+
+# Override the VMs (all three keys must be given), e.g. more memory for monitoring:
+# vms = {
+#   server     = { machine_type = "e2-micro", spot = false, disk_size_gb = 10, private_ip = "10.0.2.10" }
+#   monitoring = { machine_type = "e2-small", spot = false,  disk_size_gb = 10, private_ip = "10.0.2.11" }
+#   database   = { machine_type = "e2-micro", spot = false, disk_size_gb = 10, private_ip = "10.0.2.12" }
+# }

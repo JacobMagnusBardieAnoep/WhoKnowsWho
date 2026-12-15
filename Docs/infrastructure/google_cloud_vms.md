@@ -1,6 +1,6 @@
 # Production on three Google Cloud VMs
 
-Production runs on three VMs in Google Cloud, created with Terraform in `core-infra`. Each VM runs
+Production runs on three VMs in Google Cloud, created with Terraform in [`core/`](../../core/). Each VM runs
 one part of the stack with Docker Compose.
 
 | VM | Runs | Private IP | Public IP | Compose file |
@@ -19,7 +19,7 @@ ssh -J adminuser@<server-public-ip> adminuser@10.0.2.12   # database
 ssh -J adminuser@<server-public-ip> adminuser@10.0.2.11   # monitoring
 ```
 
-`terraform output ssh_command` in `core-infra` prints these commands with the real IP.
+`terraform output ssh_command` in `core/` prints these commands with the real IP.
 
 ## How the compose files fit together
 
@@ -65,10 +65,10 @@ failure on the database or monitoring VM stops the deploy while the old app is s
 |---|---|
 | `GCP_SERVER_HOST` | The server's public IP (`terraform output public_ip_address`) |
 | `GCP_VM_USER` | `adminuser` |
-| `GCP_VM_SSH_KEY` | The private key that matches `ssh_public_key_path` in `core-infra/terraform.tfvars` |
+| `GCP_VM_SSH_KEY` | The private key that matches `ssh_public_key_path` in `core/terraform.tfvars` |
 | `SESSION_HASH_KEY`, `POSTGRES_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | Unchanged |
 
-The private IPs are not secrets: they are fixed in `core-infra` and set at the top of
+The private IPs are not secrets: they are fixed in `core/variables.tf` and set at the top of
 `deploy.yaml`. If you change them in Terraform, change them in both places.
 
 ## Moving from the Azure VM (one time)
@@ -76,7 +76,7 @@ The private IPs are not secrets: they are fixed in `core-infra` and set at the t
 The new VMs start empty. Do these steps once, in this order, before the first deploy to Google
 Cloud:
 
-1. **Create the VMs**: `terraform apply` in `core-infra`.
+1. **Create the VMs**: `terraform apply` in `core/`.
 2. **Add the GitHub secrets** in the table above.
 3. **Let the server pull the app image.** The image on ghcr.io is private, and the deploy runs
    `docker compose pull app` on the server. Log in once with a GitHub token (classic) that has
