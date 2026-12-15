@@ -1,0 +1,20 @@
+# Production stack for the database VM (core-infra: core-infra-database, 10.0.2.12, no public IP).
+# Runs only PostgreSQL. The service definition comes from compose.yaml (extends); this file only
+# changes what differs when the app and the monitoring run on other VMs.
+#
+# On the VM the deploy workflow writes COMPOSE_FILE=compose.database.yaml into .env, so plain
+# `docker compose ...` commands (and scripts/backup-db.sh) use this file.
+#
+# Needs in the environment or .env: POSTGRES_PASSWORD, DATABASE_IP
+services:
+  db:
+    extends:
+      file: compose.yaml
+      service: db
+    # Published on the VM's private IP only, so the server (app, migrate) can connect. The VM has
+    # no public IP, and the GCP firewall only lets the server and monitoring VMs reach 5432.
+    ports: !override
+      - "${DATABASE_IP:?set DATABASE_IP to this VM's private IP}:5432:5432"
+
+volumes:
+  postgres-data:

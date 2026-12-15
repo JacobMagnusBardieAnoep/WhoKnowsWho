@@ -30,7 +30,7 @@ is back on SQLite and PostgreSQL holds no users. Fix the cause and re-run the de
 ## Before the release
 
 - The `POSTGRES_PASSWORD` secret exists in GitHub (letters, digits, `_` and `-` only).
-- The last nightly backup in `/home/azureuser/backups/whoknows` is from today.
+- The last nightly backup in `/var/backups/whoknows` is from today.
 
 ## Check afterwards
 
@@ -69,7 +69,7 @@ Restore a backup into the live database (this replaces all data):
 cd /srv/whoknows && export ENV_FILE=/srv/whoknows/.env
 docker compose stop app
 docker compose exec -T db psql -U postgres -c "DROP TABLE IF EXISTS schema_migrations"
-sudo cat /home/azureuser/backups/whoknows/whoknows-<timestamp>.dump |
+sudo cat /var/backups/whoknows/whoknows-<timestamp>.dump |
   docker compose exec -T db pg_restore -h 127.0.0.1 -U postgres --clean --if-exists --no-owner --dbname postgres
 docker compose run --rm migrate
 docker compose start app

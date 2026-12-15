@@ -64,7 +64,7 @@ On the VM the port is bound to localhost only; all outside traffic goes through 
 
 ## Deployment
 
-Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) takes the image that was built and tested on `dev`, copies `compose.yaml` and its config files to the Azure VM, and starts the stack there with Docker Compose. The PostgreSQL data lives in the `postgres-data` volume on the VM and persists across deploys. It is backed up every night ([`Docs/database/postgres_migration.md`](Docs/database/postgres_migration.md) explains the backups and the move from SQLite).
+Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) takes the image that was built and tested on `dev`, and deploys it to three Google Cloud VMs: the database, the server (nginx and the app) and monitoring (Prometheus and Grafana). Each VM runs its own `compose.<role>.yaml`, which reuses the services in `compose.yaml`; [`Docs/infrastructure/google_cloud_vms.md`](Docs/infrastructure/google_cloud_vms.md) explains the setup. The PostgreSQL data lives in the `postgres-data` volume on the database VM and persists across deploys. It is backed up every night ([`Docs/database/postgres_migration.md`](Docs/database/postgres_migration.md) explains the backups and the move from SQLite).
 
 Pull requests and pushes to `dev`/`main` run [`ci.yaml`](.github/workflows/ci.yaml) (build, vet, test, lint).
 

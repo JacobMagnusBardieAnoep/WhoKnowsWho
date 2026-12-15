@@ -1,4 +1,4 @@
-name: Deploy to Azure VM
+name: Deploy to Google Cloud VMs
 
 on:
   push:
@@ -16,6 +16,11 @@ permissions: {}
 env:
   # ghcr.io requires a lowercase image name
   IMAGE: ghcr.io/jacobmagnusbardieanoep/whoknows
+  # Private IPs of the three VMs, fixed in core-infra (variable "vms" in variables.tf).
+  # Only the server also has a public IP: secrets.GCP_SERVER_HOST.
+  SERVER_IP: 10.0.2.10
+  MONITORING_IP: 10.0.2.11
+  DATABASE_IP: 10.0.2.12
 
 jobs:
   build-and-deploy:
@@ -76,34 +81,97 @@ jobs:
             -t ${{ env.IMAGE }}:${{ github.sha }} \
             ${{ env.IMAGE }}:${{ steps.source.outputs.sha }}
 
-      # compose.yaml, nginx.conf and monitoring/ are the source of truth for the stack, so copy
-      # them on every deploy. The containers mount these files from the same directory.
-      - name: Copy compose files to the VM
+      # ==========================================================================================
+      # Three VMs (core-infra on Google Cloud): database, server and monitoring. Only the server has
+      # a public IP; the other two are reached with the server as SSH jump host (proxy_*).
+      # Each VM gets compose.yaml plus its own compose.<role>.yaml, which reuses the services in
+      # compose.yaml. The .env on each VM sets COMPOSE_FILE, so `docker compose` there always
+      # uses that VM's file, also for scripts and debugging by hand.
+      # Order: database first (the server's migrate needs it), then the server, then monitoring.
+      # ==========================================================================================
+
+      # ---------------------------------------------------------------- database VM
+      # /srv is owned by root on a fresh VM, so create the folder before anything is copied.
+      # POSTGRES_PASSWORD is checked here, before any VM is changed. Postgres only reads it when
+      # the postgres-data volume is first created; changing the secret later needs ALTER USER.
+      - name: "Database: write .env"
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        with:
+          host: ${{ env.DATABASE_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          envs: POSTGRES_PASSWORD,DATABASE_IP
+          script: |
+            set -e
+            sudo mkdir -p /srv/whoknows
+            sudo chown "$(id -un):" /srv/whoknows
+            # New files are readable by the owner only
+            umask 077
+            cd /srv/whoknows
+
+            # compose puts the password inside the app's DATABASE_URL, so only URL-safe characters
+            test -n "$POSTGRES_PASSWORD"
+            case "$POSTGRES_PASSWORD" in *[!A-Za-z0-9_-]*) echo "POSTGRES_PASSWORD may only contain A-Z a-z 0-9 _ -" >&2; exit 1;; esac
+
+            # Write to a temp file and swap it in, so .env is never half-written
+            printf "COMPOSE_FILE=compose.database.yaml\nDATABASE_IP=%s\nPOSTGRES_PASSWORD=%s\n" \
+              "$DATABASE_IP" "$POSTGRES_PASSWORD" > .env.new
+            mv .env.new .env
+
+      - name: "Database: copy files"
         uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          source: "compose.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,scripts/migrate-sqlite-to-postgres.sh,monitoring"
+          host: ${{ env.DATABASE_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          source: "compose.yaml,compose.database.yaml,scripts/backup-db.sh,scripts/whoknows-backup.cron"
           target: /srv/whoknows
 
+      # --wait: returns once the db healthcheck passes, so the server's migrate can connect
+      - name: "Database: start PostgreSQL"
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ env.DATABASE_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          script: |
+            set -e
+            cd /srv/whoknows
+            # The nightly backup runs here, next to the database (scripts/whoknows-backup.cron)
+            sudo install -m 755 /srv/whoknows/scripts/backup-db.sh /usr/local/bin/backup-db.sh
+            sudo install -m 644 -o root -g root /srv/whoknows/scripts/whoknows-backup.cron /etc/cron.d/whoknows-backup
+            docker compose up -d --wait --no-build --remove-orphans < /dev/null
+            docker image prune -f
+
+      # ---------------------------------------------------------------- server VM
       # GitHub secrets are the source of truth for the app's .env, so rewrite it on every deploy
       # instead of editing it by hand on the VM. The checks run before anything is written, so a
       # missing or invalid secret fails the deploy here, before compose touches the running stack.
-      - name: Write .env on the VM
+      - name: "Server: write .env"
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           SESSION_HASH_KEY: ${{ secrets.SESSION_HASH_KEY }}
-          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          envs: SESSION_HASH_KEY,GRAFANA_ADMIN_PASSWORD,POSTGRES_PASSWORD
+          host: ${{ secrets.GCP_SERVER_HOST }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          envs: SESSION_HASH_KEY,POSTGRES_PASSWORD,SERVER_IP,DATABASE_IP,MONITORING_IP
           script: |
             set -e
-            # New files are readable by the owner only
+            sudo mkdir -p /srv/whoknows
+            sudo chown "$(id -un):" /srv/whoknows
             umask 077
             cd /srv/whoknows
 
@@ -111,78 +179,62 @@ jobs:
             test -n "$SESSION_HASH_KEY"
             printf '%s' "$SESSION_HASH_KEY" | base64 -d > /dev/null
 
-            # Password of the compose db service. compose puts it inside the app's DATABASE_URL,
-            # so only URL-safe characters are allowed. Postgres only reads it when the
-            # postgres-data volume is first created; changing the secret later needs ALTER USER.
-            test -n "$POSTGRES_PASSWORD"
-            case "$POSTGRES_PASSWORD" in *[!A-Za-z0-9_-]*) echo "POSTGRES_PASSWORD may only contain A-Z a-z 0-9 _ -" >&2; exit 1;; esac
-
-            # Write to a temp file and swap it in, so .env is never half-written
-            printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD" > .env.new
+            # .env is both compose's own .env (COMPOSE_FILE, ENV_FILE, the IPs) and the app's
+            # env_file (SESSION_HASH_KEY, COOKIE_SECURE). The app ignores the variables it does not use.
+            {
+              printf "COMPOSE_FILE=compose.server.yaml\nENV_FILE=/srv/whoknows/.env\n"
+              printf "SERVER_IP=%s\nDATABASE_IP=%s\nMONITORING_IP=%s\n" "$SERVER_IP" "$DATABASE_IP" "$MONITORING_IP"
+              printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD"
+            } > .env.new
             mv .env.new .env
 
-            # Grafana is public, so it must never start with the default admin/admin. Single quotes
-            # stop compose from reading $ in the password, so the password can't contain a '.
-            # Grafana only reads it on its first start; after that it lives in the grafana-data
-            # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
-            test -n "$GRAFANA_ADMIN_PASSWORD"
-            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
-            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
-            mv grafana.env.new grafana.env
+      - name: "Server: copy files"
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
+        with:
+          host: ${{ secrets.GCP_SERVER_HOST }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          source: "compose.yaml,compose.server.yaml,nginx.conf,migrations"
+          target: /srv/whoknows
 
-      # The database lives in the postgres-data volume and the secrets in /srv/whoknows/.env, so
+      # The database lives on the database VM and the secrets in /srv/whoknows/.env, so
       # replacing the app container keeps all data and sessions.
-      - name: Start the stack on the VM
+      - name: "Server: start nginx and the app"
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
+          host: ${{ secrets.GCP_SERVER_HOST }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
           script: |
             set -e
             cd /srv/whoknows
 
             # Run the exact image promoted in this workflow, not whatever "latest" points to
             export APP_IMAGE=${{ env.IMAGE }}:${{ github.sha }}
-            export ENV_FILE=/srv/whoknows/.env
             export DATA_MOUNT=/srv/whoknows/data
 
-            # The data dir holds the old SQLite database, which is kept as the way back after
-            # the move to PostgreSQL. The container runs as uid/gid 10001 (see Dockerfile) and
-            # the previous release can only open the file if that user owns it.
+            # The container runs as uid/gid 10001 (see Dockerfile) and must own its data dir
             sudo mkdir -p "$DATA_MOUNT"
             sudo chown -R 10001:10001 "$DATA_MOUNT"
-            # Install the backup job from the repo, so the VM does not depend on hand-made cron lines
-            sudo install -m 755 /srv/whoknows/scripts/backup-db.sh /usr/local/bin/backup-db.sh
-            sudo install -m 644 -o root -g root /srv/whoknows/scripts/whoknows-backup.cron /etc/cron.d/whoknows-backup
-            docker compose pull app
+            docker compose pull app < /dev/null
 
             # Validate nginx.conf in a throwaway container BEFORE compose touches anything. If
             # this deploy recreates nginx (e.g. a new image tag), an invalid config would leave
             # the new container restart-looping and port 80 down. --add-host stands in for the "app"
             # and "grafana" upstreams, which nginx -t must resolve but which may not be running yet.
-            nginx_image=$(docker compose config --images | grep nginx)
+            nginx_image=$(docker compose config --images < /dev/null | grep nginx)
             docker run --rm --add-host app:127.0.0.1 --add-host grafana:127.0.0.1 \
               -v /srv/whoknows/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z \
               -v /etc/letsencrypt:/etc/letsencrypt:ro \
               "$nginx_image" nginx -t
 
-            # Remove the old standalone container (from before compose) so it frees port 8080
-            docker rm -f whoknows || true
-
-            # One-off move from SQLite to PostgreSQL (Docs/database/postgres_migration.md). While
-            # PostgreSQL has no users, the script stops the old app and copies the users and
-            # pages across; on every later deploy it does nothing. If the copy fails, it starts
-            # the old app again and the deploy stops here, with the site still on SQLite.
-            bash scripts/migrate-sqlite-to-postgres.sh "$DATA_MOUNT/whoknows.db"
-
-            # Apply new database migrations (migrations/apply.sh) before anything is replaced.
-            # If one fails, the deploy stops here with the old app still running. Left to
-            # `compose up` alone, a failed migration leaves the new app container created but
-            # never started, and the site down.
+            # Apply new database migrations (migrations/apply.sh) against the database VM before
+            # anything is replaced. If one fails, the deploy stops here with the old app still
+            # running. Left to `compose up` alone, a failed migration leaves the new app container
+            # created but never started, and the site down.
             docker compose run --rm -T migrate < /dev/null
 
-            docker compose up -d --no-build --remove-orphans
+            docker compose up -d --no-build --remove-orphans < /dev/null
 
             # Make nginx use the nginx.conf from this deploy. A reload is not enough when the
             # file changed: the deploy replaces nginx.conf with a new file, and the running
@@ -190,34 +242,107 @@ jobs:
             # case restart nginx (about a second of downtime); otherwise reload as before. The
             # config was validated above, so both are safe.
             if docker compose exec -T nginx cat /etc/nginx/conf.d/default.conf < /dev/null | cmp -s - nginx.conf; then
-              docker compose exec -T nginx nginx -s reload
+              docker compose exec -T nginx nginx -s reload < /dev/null
             else
-              docker compose restart nginx
+              docker compose restart nginx < /dev/null
             fi
 
             # Remove old images no container uses, so the VM disk does not fill up
             docker image prune -f
 
       # compose up succeeds as soon as the containers start, even if the app exits a second
-      # later (e.g. missing SESSION_HASH_KEY). Wait for it to answer through nginx (port 80), so a
-      # broken deploy fails here and the release job below never runs.
-      - name: Check that the application responds
+      # later (e.g. missing SESSION_HASH_KEY or no connection to the database VM). Wait for it to
+      # answer through nginx, so a broken deploy fails here and the release job below never runs.
+      - name: "Server: check that the application responds"
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
+          host: ${{ secrets.GCP_SERVER_HOST }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
           script: |
+            # .env sets COMPOSE_FILE and ENV_FILE, so the logs below work in this new SSH session
             cd /srv/whoknows
-            # New SSH session: without this, compose falls back to backend/.env, which does not
-            # exist on the VM, and the logs below may not print.
-            export ENV_FILE=/srv/whoknows/.env
             for i in $(seq 1 15); do
               curl -fsS -o /dev/null --resolve whoknows.swag.dk:443:127.0.0.1 https://whoknows.swag.dk/ && exit 0
               sleep 2
             done
-            docker compose logs --tail 30
+            docker compose logs --tail 30 < /dev/null
             exit 1
+
+      # ---------------------------------------------------------------- monitoring VM
+      # The monitoring VM is a Spot VM that Google may have stopped. The site is already deployed
+      # and checked above, so a failure from here on shows as a failed step but does not fail the
+      # deploy or block the release. Start the VM again with:
+      #   gcloud compute instances start core-infra-monitoring --zone europe-north1-a
+      #
+      # Grafana is public, so it must never start with the default admin/admin. Single quotes
+      # stop compose from reading $ in the password, so the password can't contain a '.
+      # Grafana only reads it on its first start; after that it lives in the grafana-data
+      # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
+      - name: "Monitoring: write .env"
+        id: monitoring_env
+        continue-on-error: true
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        with:
+          host: ${{ env.MONITORING_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          envs: GRAFANA_ADMIN_PASSWORD,SERVER_IP,MONITORING_IP
+          script: |
+            set -e
+            sudo mkdir -p /srv/whoknows
+            sudo chown "$(id -un):" /srv/whoknows
+            umask 077
+            cd /srv/whoknows
+
+            printf "COMPOSE_FILE=compose.monitoring.yaml\nSERVER_IP=%s\nMONITORING_IP=%s\n" \
+              "$SERVER_IP" "$MONITORING_IP" > .env.new
+            mv .env.new .env
+
+            test -n "$GRAFANA_ADMIN_PASSWORD"
+            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
+            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
+            mv grafana.env.new grafana.env
+
+      - name: "Monitoring: copy files"
+        id: monitoring_copy
+        if: steps.monitoring_env.outcome == 'success'
+        continue-on-error: true
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
+        with:
+          host: ${{ env.MONITORING_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          source: "compose.yaml,compose.monitoring.yaml,monitoring"
+          target: /srv/whoknows
+
+      - name: "Monitoring: start Prometheus and Grafana"
+        if: steps.monitoring_copy.outcome == 'success'
+        continue-on-error: true
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ env.MONITORING_IP }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_VM_SSH_KEY }}
+          proxy_host: ${{ secrets.GCP_SERVER_HOST }}
+          proxy_username: ${{ secrets.GCP_VM_USER }}
+          proxy_key: ${{ secrets.GCP_VM_SSH_KEY }}
+          script: |
+            set -e
+            cd /srv/whoknows
+            docker compose up -d --no-build --remove-orphans < /dev/null
+            # prometheus.yml and the Grafana provisioning are mounted files: restart so a changed
+            # file is read (same reason as the nginx restart on the server)
+            docker compose restart prometheus grafana < /dev/null
+            docker image prune -f
 
   # Tags and publishes a GitHub Release for every release PR merged into main.
   # The version comes from the PR title ("release: vX.Y.Z", see

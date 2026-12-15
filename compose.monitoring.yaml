@@ -1,0 +1,34 @@
+# Production stack for the monitoring VM (core-infra: core-infra-monitoring, 10.0.2.11, no public
+# IP, a Spot VM that Google may stop now and then). Runs Prometheus and Grafana. The service
+# definitions come from compose.yaml (extends); this file only changes what differs when the app
+# runs on another VM.
+#
+# extra_hosts points "app" at the server VM, so monitoring/prometheus.yml (target app:9091) stays
+# unchanged. Grafana reaches Prometheus over this VM's own compose network, as before.
+#
+# On the VM the deploy workflow writes COMPOSE_FILE=compose.monitoring.yaml into .env, so plain
+# `docker compose ...` commands use this file.
+#
+# Needs in the environment or .env: SERVER_IP, MONITORING_IP
+services:
+  prometheus:
+    extends:
+      file: compose.yaml
+      service: prometheus
+    extra_hosts:
+      - "app:${SERVER_IP:?set SERVER_IP to the server VM's private IP}"
+    # app runs on another VM
+    depends_on: !reset []
+
+  grafana:
+    extends:
+      file: compose.yaml
+      service: grafana
+    ports: !override
+      # On the private IP, for nginx on the server VM (/grafana/). The VM has no public IP, and the
+      # GCP firewall only lets the server VM reach 3000.
+      - "${MONITORING_IP:?set MONITORING_IP to this VM's private IP}:3000:3000"
+
+volumes:
+  prometheus-data:
+  grafana-data:

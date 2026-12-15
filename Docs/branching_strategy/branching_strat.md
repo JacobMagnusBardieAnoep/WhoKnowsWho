@@ -13,7 +13,7 @@ feature branch  ->  dev (PR + review + CI)  ->  main (release PR + CI, version b
 
 ![Feature branching](feature_branching.png)
 
-- **`main`** holds released, deployable code. Every merge to `main` is deployed to the Azure VM and tagged.
+- **`main`** holds released, deployable code. Every merge to `main` is deployed to the Google Cloud VMs and tagged.
 - **`dev`** is the integration branch. All work reaches it through a pull request.
 - **Feature branches** are named `<type>/<issue-number>-<slug>` (e.g. `feature/42-add-search-endpoint`), always
   branch off `dev`, and trace to one GitHub issue.

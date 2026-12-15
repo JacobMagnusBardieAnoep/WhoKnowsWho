@@ -1,0 +1,51 @@
+# Production stack for the server VM (core-infra: core-infra-server, 10.0.2.10, the only VM with a
+# public IP). Runs nginx, the app and the migrate job. The service definitions come from
+# compose.yaml (extends); this file only changes what differs when PostgreSQL and the monitoring
+# run on other VMs.
+#
+# The other VMs keep the names the config files already use: extra_hosts points "db" at the
+# database VM and "grafana" at the monitoring VM, so nginx.conf and DATABASE_URL stay unchanged.
+#
+# On the VM the deploy workflow writes COMPOSE_FILE=compose.server.yaml into .env, so plain
+# `docker compose ...` commands use this file.
+#
+# Needs in the environment or .env: POSTGRES_PASSWORD, SERVER_IP, DATABASE_IP, MONITORING_IP
+services:
+  app:
+    extends:
+      file: compose.yaml
+      service: app
+    ports: !override
+      # Site: localhost only, as in compose.yaml. nginx and the deploy health check reach it here.
+      - "127.0.0.1:8080:8080"
+      # /metrics on the private IP, for Prometheus on the monitoring VM. The VM firewall only
+      # lets the monitoring VM reach 9091.
+      - "${SERVER_IP:?set SERVER_IP to this VM's private IP}:9091:9091"
+    extra_hosts:
+      - "db:${DATABASE_IP:?set DATABASE_IP to the database VM's private IP}"
+    # db runs on another VM: compose can only wait for the migrations
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    extends:
+      file: compose.yaml
+      service: migrate
+    extra_hosts:
+      - "db:${DATABASE_IP:?set DATABASE_IP to the database VM's private IP}"
+    # db runs on another VM; apply.sh fails if it cannot connect, which stops the deploy
+    depends_on: !reset {}
+
+  nginx:
+    extends:
+      file: compose.yaml
+      service: nginx
+    extra_hosts:
+      - "grafana:${MONITORING_IP:?set MONITORING_IP to the monitoring VM's private IP}"
+    # grafana runs on another VM: extra_hosts resolves it, so nginx only waits for the app
+    depends_on: !override
+      - app
+
+volumes:
+  whoknows-data:

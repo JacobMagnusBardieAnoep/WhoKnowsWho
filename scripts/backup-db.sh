@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Backs up the PostgreSQL database of the compose db service, and proves the backup works by
-# restoring it into a scratch database. Run nightly by scripts/whoknows-backup.cron.
+# Backs up the PostgreSQL database of the compose db service on the database VM, and proves the
+# backup works by restoring it into a scratch database. Run nightly by scripts/whoknows-backup.cron.
 #
 # Usage: backup-db.sh [backup-dir] [compose-dir]
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 # Backups contain password hashes: readable by the owner only
 umask 077
 
-backup_dir="${1:-/home/azureuser/backups/whoknows}"
+backup_dir="${1:-/var/backups/whoknows}"
 compose_dir="${2:-/srv/whoknows}"
 # compose needs the app's env file to load compose.yaml, also for commands on another service
 export ENV_FILE="${ENV_FILE:-$compose_dir/.env}"
