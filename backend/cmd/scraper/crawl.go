@@ -89,32 +89,39 @@ func (c *crawler) run(ctx context.Context, seeds []string) (summary, error) {
 		item := queue[0]
 		queue = queue[1:]
 		p, oc, err := c.visit(ctx, item.url, fetched, &sum)
-		var skip *skipError
-		switch {
-		case errors.As(err, &skip):
-			sum.skipped[skip.reason]++
-			_, _ = fmt.Fprintf(c.out, "skipped  %s: %s\n", item.url, skip)
-		case err != nil:
-			runErr = err
-		default:
-			switch oc {
-			case outcomeInserted:
-				sum.inserted++
-			case outcomeUpdated:
-				sum.updated++
-			case outcomeExtracted:
-				sum.extracted++
-			}
-			_, _ = fmt.Fprintf(c.out, "%-8s %s %q (%s, %d characters)\n", oc, p.URL, p.Title, p.Language, len([]rune(p.Content)))
-			if item.depth < c.maxDepth {
-				for _, link := range p.Links {
-					enqueue(link, item.depth+1)
-				}
+		runErr = c.record(item.url, p, oc, err, &sum)
+		if p != nil && item.depth < c.maxDepth { // p is set only for a page that was read
+			for _, link := range p.Links {
+				enqueue(link, item.depth+1)
 			}
 		}
 	}
 	sum.duration = time.Since(start)
 	return sum, runErr
+}
+
+// record counts and prints the result of one visit. It returns the error that stops the crawl,
+// or nil when the crawl goes on (also after a skipped URL).
+func (c *crawler) record(rawURL string, p *page, oc outcome, err error, sum *summary) error {
+	var skip *skipError
+	if errors.As(err, &skip) {
+		sum.skipped[skip.reason]++
+		_, _ = fmt.Fprintf(c.out, "skipped  %s: %s\n", rawURL, skip)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch oc {
+	case outcomeInserted:
+		sum.inserted++
+	case outcomeUpdated:
+		sum.updated++
+	case outcomeExtracted:
+		sum.extracted++
+	}
+	_, _ = fmt.Fprintf(c.out, "%-8s %s %q (%s, %d characters)\n", oc, p.URL, p.Title, p.Language, len([]rune(p.Content)))
+	return nil
 }
 
 // visit handles one URL. It returns a *skipError for a URL that is left out, or any other

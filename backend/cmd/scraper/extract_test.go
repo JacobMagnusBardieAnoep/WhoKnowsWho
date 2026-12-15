@@ -131,19 +131,26 @@ func TestExtractTitleLanguageAndRoot(t *testing.T) {
 			if err != nil {
 				t.Fatalf("extractPage: %v", err)
 			}
-			if p.Title != tt.wantTitle || p.Language != tt.wantLang {
-				t.Errorf("title, language = %q, %q; want %q, %q", p.Title, p.Language, tt.wantTitle, tt.wantLang)
-			}
-			if !strings.Contains(p.Content, tt.wantText) {
-				t.Errorf("content lacks %q", tt.wantText)
-			}
-			if tt.notText != "" && strings.Contains(p.Content, tt.notText) {
-				t.Errorf("content has %q", tt.notText)
-			}
-			if !utf8.ValidString(p.Content) || strings.ContainsRune(p.Content, 0) {
-				t.Error("content is not storable text")
-			}
+			checkExtracted(t, p, tt.wantTitle, tt.wantLang, tt.wantText, tt.notText)
 		})
+	}
+}
+
+// checkExtracted checks the title, language and content of an extracted page. The content must
+// contain wantText, must not contain notText (unless it is empty) and must be storable text.
+func checkExtracted(t *testing.T, p *page, wantTitle, wantLang, wantText, notText string) {
+	t.Helper()
+	if p.Title != wantTitle || p.Language != wantLang {
+		t.Errorf("title, language = %q, %q; want %q, %q", p.Title, p.Language, wantTitle, wantLang)
+	}
+	if !strings.Contains(p.Content, wantText) {
+		t.Errorf("content lacks %q", wantText)
+	}
+	if notText != "" && strings.Contains(p.Content, notText) {
+		t.Errorf("content has %q", notText)
+	}
+	if !utf8.ValidString(p.Content) || strings.ContainsRune(p.Content, 0) {
+		t.Error("content is not storable text")
 	}
 }
 

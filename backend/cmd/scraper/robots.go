@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,62 +58,75 @@ type robotsGroup struct {
 // parseRobots reads a robots.txt file and returns the rules that apply to WhoKnowsBot: the
 // groups naming it, or else the groups for "*".
 func parseRobots(content string) *robotsRules {
+	groups := parseRobotsGroups(content)
+	for _, agent := range []string{botToken, "*"} {
+		if rules, found := rulesForAgent(groups, agent); found {
+			return rules
+		}
+	}
+	return &robotsRules{}
+}
+
+// parseRobotsGroups splits a robots.txt file into its groups. Lines before the first
+// User-agent line, and lines we do not know, are ignored.
+func parseRobotsGroups(content string) []*robotsGroup {
 	var groups []*robotsGroup
 	var cur *robotsGroup
 	for _, line := range strings.Split(strings.TrimPrefix(content, "\xef\xbb\xbf"), "\n") {
-		if i := strings.IndexByte(line, '#'); i >= 0 {
-			line = line[:i]
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		value = strings.TrimSpace(value)
-		switch key {
-		case "user-agent":
+		key, value, ok := splitRobotsLine(line)
+		switch {
+		case !ok:
+		case key == "user-agent":
 			if cur == nil || cur.hasRules {
 				cur = &robotsGroup{}
 				groups = append(groups, cur)
 			}
 			cur.agents = append(cur.agents, strings.ToLower(value))
-		case "allow", "disallow":
-			if cur == nil {
-				continue
-			}
-			cur.hasRules = true
-			if value != "" { // "Disallow:" with no path allows everything, which is the default
-				cur.rules = append(cur.rules, robotsRule{allow: key == "allow", pattern: value})
-			}
-		case "crawl-delay":
-			if cur == nil {
-				continue
-			}
-			cur.hasRules = true
-			if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 && seconds < 3600 {
-				cur.delay = time.Duration(seconds * float64(time.Second))
-			}
+		case cur != nil:
+			cur.addLine(key, value)
 		}
 	}
+	return groups
+}
 
-	result := &robotsRules{}
-	for _, agent := range []string{botToken, "*"} {
-		found := false
-		for _, g := range groups {
-			for _, a := range g.agents {
-				if a == agent {
-					found = true
-					result.rules = append(result.rules, g.rules...)
-					result.crawlDelay = max(result.crawlDelay, g.delay)
-					break
-				}
-			}
+// splitRobotsLine returns the lower-case key and the value of a "key: value" line, without
+// its comment. ok is false for a line with no colon.
+func splitRobotsLine(line string) (key, value string, ok bool) {
+	if i := strings.IndexByte(line, '#'); i >= 0 {
+		line = line[:i]
+	}
+	key, value, ok = strings.Cut(line, ":")
+	return strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value), ok
+}
+
+// addLine adds an Allow, Disallow or Crawl-delay line to the group. Other keys are ignored.
+func (g *robotsGroup) addLine(key, value string) {
+	switch key {
+	case "allow", "disallow":
+		g.hasRules = true
+		if value != "" { // "Disallow:" with no path allows everything, which is the default
+			g.rules = append(g.rules, robotsRule{allow: key == "allow", pattern: value})
 		}
-		if found {
-			break
+	case "crawl-delay":
+		g.hasRules = true
+		if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 && seconds < 3600 {
+			g.delay = time.Duration(seconds * float64(time.Second))
 		}
 	}
-	return result
+}
+
+// rulesForAgent merges the rules of every group that names agent. found is false when no
+// group does.
+func rulesForAgent(groups []*robotsGroup, agent string) (rules *robotsRules, found bool) {
+	rules = &robotsRules{}
+	for _, g := range groups {
+		if slices.Contains(g.agents, agent) {
+			found = true
+			rules.rules = append(rules.rules, g.rules...)
+			rules.crawlDelay = max(rules.crawlDelay, g.delay)
+		}
+	}
+	return rules, found
 }
 
 // matchRobotsPattern reports whether path starts with pattern, where "*" matches any run of

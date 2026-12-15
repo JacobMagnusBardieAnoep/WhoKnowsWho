@@ -254,10 +254,11 @@ func TestCrawlRespectsDelay(t *testing.T) {
 			if len(reqs) != 3 {
 				t.Fatalf("got %d requests, want robots.txt and two pages", len(reqs))
 			}
-			for i := 1; i < len(reqs); i++ {
-				if i == 1 && tt.firstGapIsFlagDelay {
-					continue
-				}
+			first := 1
+			if tt.firstGapIsFlagDelay {
+				first = 2
+			}
+			for i := first; i < len(reqs); i++ {
 				if gap := reqs[i].at.Sub(reqs[i-1].at); gap < tt.minimum {
 					t.Errorf("gap between request %d and %d is %v, want at least %v", i-1, i, gap, tt.minimum)
 				}
