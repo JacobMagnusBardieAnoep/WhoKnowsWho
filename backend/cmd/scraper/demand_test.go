@@ -63,7 +63,7 @@ func TestEmptySearches(t *testing.T) {
 			t.Fatalf("%s: %v", query, err)
 		}
 	}
-	logSearch := func(query, language string, results, times int, daysAgo int) {
+	logSearch := func(query, language string, results, times, daysAgo int) {
 		t.Helper()
 		for range times {
 			exec(`INSERT INTO search_log (searched_at, query, language, result_count, source)
