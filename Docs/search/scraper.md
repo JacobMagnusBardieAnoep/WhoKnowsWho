@@ -7,7 +7,7 @@ engine can find them (assignment "Let them search").
 
 `backend/cmd/scraper` is a separate command, built into the same Docker image as the app. One run:
 
-1. Reads the seed URLs from [`seeds.txt`](../../backend/cmd/scraper/seeds.txt) (47 pages, built
+1. Reads the seed URLs from [`seeds.txt`](../../backend/cmd/scraper/seeds.txt) (44 pages, built
    into the binary) or from the file given with `-seeds`.
 2. For every URL, in this order: checks `robots.txt` of the host, fetches the page, extracts
    language, title and text, and saves it.
@@ -44,7 +44,7 @@ searches that found nothing.
 
 | Searches in the log | Seeds |
 |---|---|
-| Football: "lyngby - fc nordsjælland", "premier league", "premier league kampe", "la liga", "aston villa - everton", "tottenham - fulham", "stadion", "livescore" | The clubs, leagues, Stadium and LiveScore on English Wikipedia (10) |
+| Football: "lyngby - fc nordsjælland", "premier league", "premier league kampe", "la liga", "aston villa - everton", "tottenham - fulham", "stadion" | The clubs, leagues and Stadium on English Wikipedia (9). "livescore" has no article |
 | Danish news and people: "b.t. nyheder", "ekstrabladet", "anja andersen", "helle thomsen", "anders holch povlsen", "simone biles", "disney plus", "skeleton" | The matching English Wikipedia articles (8) |
 | Danish words with no good English page: "sygdom", "kollision", "stadion", "den store julefortælling" | Danish Wikipedia articles (4) |
 | "What is the best programming language for X?" and the topics around it (security, data, cloud, mobile, games) | Programming and computing articles (25) |
@@ -92,9 +92,9 @@ On the VM, from any directory (the script changes to `/srv/whoknows`). It runs t
 running app, so it needs no source code and no build:
 
 ```bash
-scripts/run-scraper.sh -dry-run
-scripts/run-scraper.sh                          # the 47 seed pages
-scripts/run-scraper.sh -max-pages 50 -depth 1   # seeds plus links on them, 50 pages at most
+bash scripts/run-scraper.sh -dry-run
+bash scripts/run-scraper.sh                          # the 44 seed pages
+bash scripts/run-scraper.sh -max-pages 50 -depth 1   # seeds plus links on them, 50 pages at most
 ```
 
 Running it again is safe: a page that is already stored is updated, not duplicated.
@@ -141,7 +141,7 @@ How it would scale further, if the number of pages had to grow by orders of magn
 
 ## Limitations
 
-- One goroutine, one request at a time. Fine for 47 pages (a minute or two at one request per
+- One goroutine, one request at a time. Fine for 44 pages (a minute or two at one request per
   second per host), too slow for millions.
 - No sitemap support: pages are found from the seeds and their links only.
 - No JavaScript rendering: a page that builds its text in the browser gives too little text and
