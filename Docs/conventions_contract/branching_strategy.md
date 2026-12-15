@@ -15,4 +15,4 @@
 
   Because this is a Monorepo, use issue labels like backend, frontend, database etc, to provide relevance. 
   Before opening a pull request, merge dev into your branch, resolve conflicts there,
-  and confirm it still builds and runs. Delete your branch after it merges (automatic deletion on merge is planned, not yet enabled).
+  and confirm it still builds and runs. GitHub deletes the branch automatically when the PR merges ("Automatically delete head branches" is on).

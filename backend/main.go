@@ -108,6 +108,8 @@ func serveRootPage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			log.Printf("search query failed: %v", err)
 			// Fall through with empty results rather than failing the whole page load.
+		} else {
+			logSearch(r.Context(), query, language, searchSourcePage, len(results))
 		}
 		countSearch(results)
 	}
@@ -186,6 +188,7 @@ func apiSearch(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	logSearch(r.Context(), q, language, searchSourceAPI, len(results))
 	countSearch(results)
 	json.NewEncoder(w).Encode(SearchResponse{Data: results})
 }
