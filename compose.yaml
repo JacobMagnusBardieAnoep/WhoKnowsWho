@@ -47,7 +47,7 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: "no"
-    # Measured: 36 MB at most for the 44 seed pages. The cap keeps a runaway page from pushing
+    # Measured: 36 MB at most for 44 seed pages. The cap keeps a runaway page from pushing
     # the 887 MB VM into swap or the OOM killer
     mem_limit: 128m
 

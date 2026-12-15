@@ -29,6 +29,11 @@ https://da.wikipedia.org/wiki/Sygdom
 https://da.wikipedia.org/wiki/Kollision
 https://da.wikipedia.org/wiki/Stadion
 https://da.wikipedia.org/wiki/Den_store_julefort%C3%A6lling
+# The most frequent searches of all, "python" (59) and "java" (9). They found something (pages
+# that mention Python), so they were not on the list of searches that found nothing, but no page
+# was about Python or Java itself
+https://en.wikipedia.org/wiki/Python_(programming_language)
+https://en.wikipedia.org/wiki/Java_(programming_language)
 # "What is the best programming language for X?"
 https://en.wikipedia.org/wiki/Comparison_of_programming_languages
 https://en.wikipedia.org/wiki/Blockchain
