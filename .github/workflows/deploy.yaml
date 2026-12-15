@@ -261,7 +261,7 @@ jobs:
           host: ${{ secrets.GCP_SERVER_HOST }}
           username: ${{ secrets.GCP_VM_USER }}
           key: ${{ secrets.GCP_VM_SSH_KEY }}
-          source: "compose.yaml,compose.server.yaml,nginx.conf,migrations"
+          source: "compose.yaml,compose.server.yaml,nginx.conf,migrations,scripts/run-scraper.sh"
           target: /srv/whoknows
 
       # The database lives on the database VM and the secrets in /srv/whoknows/.env, so

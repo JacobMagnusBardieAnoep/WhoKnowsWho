@@ -26,6 +26,36 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+    # The VM has 887 MB. memswap_limit equal to mem_limit means no swap at all: when Grafana
+    # needs memory, the kernel takes it from somewhere else, never from the app's heap. In swap
+    # the app stalled for seconds whenever the Grafana dashboard was open (#188). It uses about
+    # 20 MB, under load too.
+    mem_limit: 128m
+    memswap_limit: 128m
+
+  # The scraper (backend/cmd/scraper) fetches selected web pages into the pages table. It is not
+  # a service: the "tools" profile keeps `docker compose up` from starting it, and it runs once
+  # per command, then exits. On the VM use scripts/run-scraper.sh, which passes flags on:
+  #   docker compose run --rm scraper -dry-run
+  # It is the same image as the app (a second binary next to it), and waits for the database and
+  # the migrations like the app does. Docs/search/scraper.md explains what it fetches and why.
+  scraper:
+    build: .
+    image: ${APP_IMAGE:-whoknows}
+    profiles: ["tools"]
+    entrypoint: ["./whoknows-scraper"]
+    environment:
+      # The same database as the app's
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+    # Measured: 36 MB at most for 44 seed pages. The cap keeps a runaway page from pushing
+    # the 887 MB VM into swap or the OOM killer
+    mem_limit: 128m
 
   # Applies the SQL files in migrations/ that the database has not had yet, then exits (see
   # migrations/apply.sh). It runs on every `docker compose up`, so a new migration reaches a
@@ -68,6 +98,10 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    # Kept out of swap like the app (#188). shared_buffers is 128 MB and the database 15 MB;
+    # the rest is room for the app's 10 connections and the scraper.
+    mem_limit: 320m
+    memswap_limit: 320m
 
   nginx:
     image: nginx:1.31-alpine
@@ -109,7 +143,7 @@ services:
   # Draws the metrics Prometheus stores. Public through nginx at /grafana/: anyone can view the
   # dashboards, only the admin can change them. See Docs/monitoring/prometheus_grafana.md.
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     env_file:
       # Local defaults (admin/admin, localhost URL), committed
       - monitoring/grafana/defaults.env
@@ -126,6 +160,13 @@ services:
       # Grafana logs thousands of info lines; warnings and errors are enough
       GF_LOG_LEVEL: warn
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/whoknows.json
+      # Grafana 13 starts a process for each datasource and app plugin it ships, 15 of them on
+      # the VM. We only use Prometheus; this list keeps the rest from loading (291 -> 216 MB) (#188)
+      GF_PLUGINS_DISABLE_PLUGINS: >-
+        cloudwatch,elasticsearch,grafana-azure-monitor-datasource,grafana-postgresql-datasource,
+        grafana-pyroscope-datasource,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin,
+        grafana-advisor-app,grafana-assistantonboarding-app,grafana-exploretraces-app,
+        grafana-lokiexplore-app,grafana-metricsdrilldown-app,grafana-pyroscope-app
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
@@ -137,6 +178,8 @@ services:
     depends_on:
       - prometheus
     restart: unless-stopped
+    # Caps Grafana's RAM, so that a slow dashboard slows down Grafana and not the site (#188)
+    mem_limit: 320m
 
 volumes:
   whoknows-data:

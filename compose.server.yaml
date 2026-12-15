@@ -1,5 +1,5 @@
 # Production stack for the server VM (core/: core-server, 10.0.2.10, the only VM with a
-# public IP). Runs nginx, the app and the migrate job. The service definitions come from
+# public IP). Runs nginx, the app, the migrate job and the nightly scraper. The service definitions come from
 # compose.yaml (extends); this file only changes what differs when PostgreSQL and the monitoring
 # run on other VMs.
 #
@@ -36,6 +36,18 @@ services:
       - "db:${DATABASE_IP:?set DATABASE_IP to the database VM's private IP}"
     # db runs on another VM; apply.sh fails if it cannot connect, which stops the deploy
     depends_on: !reset {}
+
+  # Run once by scripts/run-scraper.sh (profile "tools", so `up` does not start it)
+  scraper:
+    extends:
+      file: compose.yaml
+      service: scraper
+    extra_hosts:
+      - "db:${DATABASE_IP:?set DATABASE_IP to the database VM's private IP}"
+    # db runs on another VM: compose can only wait for the migrations
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
 
   nginx:
     extends:

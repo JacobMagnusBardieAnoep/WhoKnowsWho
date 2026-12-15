@@ -1,0 +1,63 @@
+# The hand-picked seed pages, used with -seeds builtin. We chose them once, by hand, from what the
+# simulator searched for in the nginx access log on the VM (6 days up to 2026-12-15; 59% of
+# 2,167 searches found nothing), before the search log existed. Without -seeds, the scraper
+# chooses its pages itself from the search log.
+# Format: one URL per line. Lines starting with # are comments.
+
+# Football: "lyngby - fc nordsjælland", "premier league", "premier league kampe", "la liga",
+# "aston villa - everton", "tottenham - fulham", "stadion"
+# ("livescore" has no English Wikipedia article)
+https://en.wikipedia.org/wiki/Lyngby_Boldklub
+https://en.wikipedia.org/wiki/FC_Nordsj%C3%A6lland
+https://en.wikipedia.org/wiki/Premier_League
+https://en.wikipedia.org/wiki/La_Liga
+https://en.wikipedia.org/wiki/Aston_Villa_F.C.
+https://en.wikipedia.org/wiki/Everton_F.C.
+https://en.wikipedia.org/wiki/Tottenham_Hotspur_F.C.
+https://en.wikipedia.org/wiki/Fulham_F.C.
+https://en.wikipedia.org/wiki/Stadium
+# Danish news and people: "b.t. nyheder", "ekstrabladet", "anja andersen", "helle thomsen",
+# "anders holch povlsen", "simone biles", "disney plus", "skeleton"
+# (/wiki/B.T. is a disambiguation page, which the scraper skips; the newspaper is "B.T. (tabloid)")
+https://en.wikipedia.org/wiki/B.T._(tabloid)
+https://en.wikipedia.org/wiki/Ekstra_Bladet
+https://en.wikipedia.org/wiki/Anja_Andersen
+https://en.wikipedia.org/wiki/Helle_Thomsen
+https://en.wikipedia.org/wiki/Anders_Holch_Povlsen
+https://en.wikipedia.org/wiki/Simone_Biles
+https://en.wikipedia.org/wiki/Disney%2B
+https://en.wikipedia.org/wiki/Skeleton_(sport)
+# Danish words with no good English page: "sygdom", "kollision", "stadion", "den store julefortælling"
+https://da.wikipedia.org/wiki/Sygdom
+https://da.wikipedia.org/wiki/Kollision
+https://da.wikipedia.org/wiki/Stadion
+https://da.wikipedia.org/wiki/Den_store_julefort%C3%A6lling
+# The most frequent searches of all, "python" (59) and "java" (9). They found something (pages
+# that mention Python), so they were not on the list of searches that found nothing, but no page
+# was about Python or Java itself
+https://en.wikipedia.org/wiki/Python_(programming_language)
+https://en.wikipedia.org/wiki/Java_(programming_language)
+# "What is the best programming language for X?"
+https://en.wikipedia.org/wiki/Comparison_of_programming_languages
+https://en.wikipedia.org/wiki/Blockchain
+https://en.wikipedia.org/wiki/Cloud_computing
+https://en.wikipedia.org/wiki/Internet_of_things
+https://en.wikipedia.org/wiki/Penetration_test
+https://en.wikipedia.org/wiki/White_hat_(computer_security)
+https://en.wikipedia.org/wiki/Front-end_web_development
+https://en.wikipedia.org/wiki/Computer_security
+https://en.wikipedia.org/wiki/Machine_learning
+https://en.wikipedia.org/wiki/Video_game_development
+https://en.wikipedia.org/wiki/Quantum_programming
+https://en.wikipedia.org/wiki/Web_development
+https://en.wikipedia.org/wiki/Big_data
+https://en.wikipedia.org/wiki/Data_science
+https://en.wikipedia.org/wiki/Mobile_app_development
+https://en.wikipedia.org/wiki/Yorick_(programming_language)
+https://en.wikipedia.org/wiki/IDL_(programming_language)
+https://en.wikipedia.org/wiki/Dart_(programming_language)
+https://en.wikipedia.org/wiki/Apache_Spark
+https://en.wikipedia.org/wiki/Apache_Hadoop
+https://en.wikipedia.org/wiki/Docker_(software)
+https://en.wikipedia.org/wiki/Reinforcement_learning
+https://en.wikipedia.org/wiki/Assembly_language
