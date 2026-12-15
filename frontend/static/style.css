@@ -24,7 +24,7 @@ div.page div.body {
 
 div.page div.footer {
     background: #eee;
-    color: #888;
+    color: #666; /* #888 had a contrast of 3.1:1 on #eee; WCAG AA asks for 4.5:1, #666 gives 5.0:1 */
     padding: 5px 10px;
     font-size: 12px;
 }
@@ -126,7 +126,7 @@ button:active {
 }
 
 .weather-subtitle {
-  color: #888;
+  color: #666; /* 5.4:1 on the card's #f0f8ff; #888 was 3.3:1 */
   margin: 0.25rem 0 1.5rem;
   font-size: 0.9rem;
 }
@@ -146,7 +146,7 @@ button:active {
 
 .weather-stat-label {
   font-size: 0.75rem;
-  color: #999;
+  color: #666; /* 5.4:1; #999 was 2.7:1 */
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
