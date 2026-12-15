@@ -2,12 +2,14 @@
 // simulator's busiest rate and then at multiples of it, to see how far the VM goes.
 // How to run it and what the results mean: Docs/monitoring/load_test.md.
 //
+//   mkdir -p loadtest/out
 //   docker run --rm -i --network host --user "$(id -u):$(id -g)" \
-//     -v "$PWD/loadtest:/lt:ro" -v "$PWD/out:/out" grafana/k6 run \
+//     -v "$PWD/loadtest:/lt:ro" -v "$PWD/loadtest/out:/out" grafana/k6 run \
 //     -e BASE_URL=https://whoknows.swag.dk -e PROFILE=full --summary-export /out/summary.json /lt/simulator.js
 //
 // --network host: on some machines a container on Docker's default network cannot reach the
 // site at all, and every request times out. --user: k6 can then write the summary to out/.
+// Afterwards, delete the users and searches the run created: loadtest/cleanup.py.
 
 import http from 'k6/http';
 import { check } from 'k6';

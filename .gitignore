@@ -184,3 +184,6 @@ backend/coverage.out
 
 # macOS Finder metadata
 .DS_Store
+
+# k6 output from the load test (loadtest/simulator.js)
+loadtest/out/
