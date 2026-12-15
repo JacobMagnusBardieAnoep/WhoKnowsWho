@@ -110,7 +110,26 @@ func cleanQuery(q string) string {
 	return strings.TrimSpace(q)
 }
 
-// searchPages returns the pages in the given language that match q, best match first.
+// searchPages returns the pages in the given language that match q, best match first. It tries,
+// in this order, until one finds something:
+//
+//  1. pages with all the words (matchingPages)
+//  2. pages with words that start with the typed words (matchingPages)
+//  3. pages with any of the words (anyWordPages), unless the search uses quotes, a minus or `or`:
+//     those ask for something precise, and loosening it would return what the user excluded.
+//
+// A dash between spaces, as in "lyngby - fc nordsjælland", is dropped first: it separates two
+// names, and websearch_to_tsquery would otherwise read it as "without the next word".
+func searchPages(ctx context.Context, q, language string) ([]SearchResult, error) {
+	q = dropLoneDashes(cleanQuery(q))
+	results, err := matchingPages(ctx, q, language)
+	if err != nil || len(results) > 0 || q == "" || usesSearchSyntax(q) {
+		return results, err
+	}
+	return anyWordPages(ctx, q, language)
+}
+
+// matchingPages returns the pages in the given language that match q, best match first.
 //
 // It uses PostgreSQL full-text search: the words of every page are stored in normalised form in
 // pages.search_vector, with a GIN index from each word to its pages, so a search looks the
@@ -120,7 +139,7 @@ func cleanQuery(q string) string {
 // websearch_to_tsquery reads q like a search engine does and never fails on odd input: all
 // words must match, "quoted words" must follow each other, `or` gives either word and -word
 // excludes a word.
-func searchPages(ctx context.Context, q, language string) ([]SearchResult, error) {
+func matchingPages(ctx context.Context, q, language string) ([]SearchResult, error) {
 	q = cleanQuery(q)
 	if q == "" {
 		// Nothing to match on (the frontpage's Search button with an empty box): list the
@@ -241,4 +260,49 @@ func queryPages(ctx context.Context, query string, args ...any) (results []Searc
 		results = append(results, r)
 	}
 	return results, rows.Err()
+}
+
+// anyWordPages returns the pages in the given language that have at least one of the words in q,
+// the pages with the most of them first. plainto_tsquery normalises the words exactly like
+// the other attempts and joins them with & (and); swapping that for | (or) gives "any of the
+// words". It keeps a token such as "b.t." whole, where splitting the text on punctuation would
+// search for the single letters b and t, which match almost every page.
+func anyWordPages(ctx context.Context, q, language string) ([]SearchResult, error) {
+	return queryPages(ctx,
+		`SELECT title, url, substr(content, 1, $1)
+		 FROM pages,
+		      CAST(replace(CAST(plainto_tsquery($2::regconfig, $3) AS text), ' & ', ' | ') AS tsquery) AS query
+		 WHERE language = $4 AND search_vector @@ query
+		 ORDER BY ts_rank(search_vector, query) DESC, id
+		 LIMIT $5`,
+		descriptionMaxLen, searchConfig(language), q, language, maxSearchResults,
+	)
+}
+
+// dropLoneDashes removes words that are only dashes ("lyngby - fc nordsjælland" becomes "lyngby
+// fc nordsjælland"). A dash right before a word, as in "java -applet", is kept: that one asks to
+// leave the word out.
+func dropLoneDashes(q string) string {
+	words := strings.Fields(q)
+	kept := words[:0]
+	for _, word := range words {
+		if strings.Trim(word, "-") != "" {
+			kept = append(kept, word)
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
+// usesSearchSyntax reports whether q uses quotes, a minus before a word or `or`, the parts of
+// websearch_to_tsquery's syntax that ask for something more precise than "these words".
+func usesSearchSyntax(q string) bool {
+	if strings.Contains(q, `"`) {
+		return true
+	}
+	for _, word := range strings.Fields(q) {
+		if strings.HasPrefix(word, "-") || strings.EqualFold(word, "or") {
+			return true
+		}
+	}
+	return false
 }

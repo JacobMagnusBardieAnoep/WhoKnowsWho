@@ -34,7 +34,7 @@ characters, with NUL bytes and invalid UTF-8 removed, because PostgreSQL rejects
 | Start of a word (`lang`) | Finds "language" | Finds it, but only when no page has the word `lang` itself |
 | Middle or end of a word (`script`) | Finds "JavaScript" | Does not find it |
 | Other form of the word (`languages`) | Does not find "language" | Finds it, through the stem |
-| Several words (`functional programming`) | Only pages with exactly that text | Pages that have both words, anywhere |
+| Several words (`functional programming`) | Only pages with exactly that text | Pages that have both words, anywhere; if none has both, pages with either (#178) |
 | Exact wording | Always | With quotes: `"functional programming"` |
 | Either word, or without a word | Not possible | `java or python`, `java -applet` |
 | Words like "the", "is" | Match almost every page | Ignored; a search with only such words finds nothing |
@@ -77,3 +77,63 @@ On production (2026-12-08, before this change) a search from outside took about 
 0.06 s for the front page, so the query cost roughly 20 ms there as well. The app's own
 metrics showed 0.2 s on average with a 95th percentile near 1 s; those slow requests came from
 the VM being short of memory, which this change does not fix.
+
+## Any of the words, and the dash (#178)
+
+Replaying the simulator's logged searches (see [`search_logging.md`](../search/search_logging.md))
+showed two causes of empty results that were in the search, not in the data:
+
+- `lyngby - fc nordsjælland` was read as "lyngby, nordsjælland, **without** fc", because
+  `websearch_to_tsquery` treats a dash before a word as "leave this word out", also when there is
+  a space between them. The simulator sends many match queries in the form `team - team`.
+  A dash with spaces on both sides is now dropped before the search; `java -applet` still
+  leaves out "applet".
+- Every word had to match. `premier league kampe` found nothing, because no page has the Danish
+  word "kampe", although several are about the Premier League.
+
+`searchPages` now makes a third attempt when the first two (all the words, then words that start
+with the typed words) find nothing: pages with **any** of the words, those with the most of them
+first (`ts_rank`). It is skipped when the search uses quotes, a minus or `or`, because those ask
+for something precise and loosening them would return what the user excluded.
+
+The words for the third attempt come from `plainto_tsquery`, with its `&` (and) swapped for `|`
+(or). That normalises the words exactly like the first attempt and keeps a token like `b.t.`
+whole; splitting the text on punctuation instead would search for the letters `b` and `t`.
+
+### Effect on the logged searches
+
+Measured locally on 2026-12-15: the 2,167 searches from the VM's nginx log (6 days), replayed
+against `/api/search`. "Scraped pages" is the 51 legacy pages plus the 43 pages from a scraper
+run (#129).
+
+| Searches that found nothing | 51 legacy pages | With scraped pages |
+|---|---|---|
+| Search before #178 | 59% (production) | 32% |
+| With #178 | 18% | 8% |
+
+What is still empty: Danish words that only Danish pages have (`kollision`, `sygdom`: a search
+without `language` looks at English pages only), `livescore` (no page), `ekstrabladet` (the page
+spells it "Ekstra Bladet"), typos and junk such as `!=!=!=`.
+
+### The cost: weaker results for searches we have no page for
+
+A search that matches nothing well now shows pages that share one common word with it:
+
+| Search | First results |
+|---|---|
+| `premier league kampe` | Premier League, Aston Villa F.C., Fulham F.C. |
+| `tottenham - fulham` | Premier League, Fulham F.C., Aston Villa F.C. |
+| `What is the best programming language for a Datamatiker student?` | IDL, Comparison of programming languages, Dart |
+| `han hun og drømmeslottet` | TeX, Lyngby Boldklub, FC Nordsjælland |
+| `den store julefortælling` | Computer security, Apache Hadoop, Internet of things |
+
+We accept that: the pages with the most matching words come first, so a good match is never
+pushed down, and a weak result list is more useful than an empty page. Requiring at least half
+the words to match would cut most of the noise, but needs a per-page word count that does not
+use the index.
+
+Time: every search stayed under 10 ms (median, 25 requests) locally with 94 pages, also the ones
+that now make three attempts. On a much larger table, the third attempt is the expensive one:
+a common word such as "best" matches many pages, and all of them are ranked before the first 50
+are returned.
+

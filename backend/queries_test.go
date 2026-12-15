@@ -39,6 +39,22 @@ func TestCleanQuery(t *testing.T) {
 	}
 }
 
+func TestDropLoneDashes(t *testing.T) {
+	tests := map[string]string{
+		"lyngby - fc nordsjælland": "lyngby fc nordsjælland",
+		"aston villa -- everton":   "aston villa everton",
+		"java -applet":             "java -applet",
+		"state-of-the-art":         "state-of-the-art",
+		"-":                        "",
+		"  go  ":                   "go",
+	}
+	for input, want := range tests {
+		if got := dropLoneDashes(input); got != want {
+			t.Errorf("dropLoneDashes(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestPrefixQuery(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -77,6 +93,7 @@ func TestSearchPages(t *testing.T) {
 		{"Sales report", "https://example.com/sales", "Sales grew 50% last year", "en"},
 		{"User count", "https://example.com/users", "There were 500 users", "en"},
 		{"Go sprog", "https://example.com/go-da", "Go er et sprog", "da"},
+		{"Newspaper", "https://example.com/bt", "B.T. is a Danish newspaper", "en"},
 	}
 	for _, p := range pages {
 		_, err := conn.ExecContext(t.Context(),
@@ -106,7 +123,15 @@ func TestSearchPages(t *testing.T) {
 		{name: "minus is not tried as the start of a word", q: "lang -zzz", language: "en", wantTitles: []string{}},
 		{name: "or is not tried as the start of a word", q: "lang or zzz", language: "en", wantTitles: []string{}},
 		{name: "title match ranks first", q: "command or go", language: "en", wantTitles: []string{"Go language", "Build tools"}},
-		{name: "all words must match", q: "go sales", language: "en", wantTitles: []string{}},
+		{name: "pages with all the words come first", q: "go compiled", language: "en", wantTitles: []string{"Go language"}},
+		{name: "any of the words, when no page has all", q: "go sales", language: "en", wantTitles: []string{"Go language", "Sales report", "Build tools"}},
+		{name: "any of the words keeps a token with dots whole", q: "b.t. nyheder", language: "en", wantTitles: []string{"Newspaper"}},
+		{name: "a dash between spaces separates words", q: "go - compiled", language: "en", wantTitles: []string{"Go language"}},
+		{name: "several dashes between spaces", q: "go -- compiled", language: "en", wantTitles: []string{"Go language"}},
+		{name: "minus is not loosened to any word", q: "go -compiled zzz", language: "en", wantTitles: []string{}},
+		{name: "quotes are not loosened to any word", q: `"go sales"`, language: "en", wantTitles: []string{}},
+		{name: "or is not loosened further", q: "zzz or yyy", language: "en", wantTitles: []string{}},
+		{name: "only dashes", q: "- --", language: "en", wantTitles: []string{"Build tools", "Cooking", "Go language", "Sales report", "User count", "Newspaper"}},
 		{name: "or gives either word", q: "sales or users", language: "en", wantTitles: []string{"Sales report", "User count"}},
 		{name: "minus excludes a word", q: "go -compiled", language: "en", wantTitles: []string{"Build tools"}},
 		{name: "quoted words must follow each other", q: `"compiled language"`, language: "en", wantTitles: []string{"Go language"}},
@@ -127,7 +152,7 @@ func TestSearchPages(t *testing.T) {
 		{name: "no match", q: "zzz", language: "en", wantTitles: []string{}},
 		{
 			name: "empty query lists the pages in the order they were added", q: "", language: "en",
-			wantTitles: []string{"Build tools", "Cooking", "Go language", "Sales report", "User count"},
+			wantTitles: []string{"Build tools", "Cooking", "Go language", "Sales report", "User count", "Newspaper"},
 		},
 	}
 	for _, tt := range tests {
