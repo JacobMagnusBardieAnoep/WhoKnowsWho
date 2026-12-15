@@ -76,29 +76,57 @@ The private IPs are not secrets: they are fixed in `core/variables.tf` and set a
 
 ## Moving from the Azure VM (one time)
 
-The new VMs start empty. Do these steps once, in this order, before the first deploy to Google
-Cloud:
+The new VMs start empty. Do these steps once, in this order. `whoknows.swag.dk` keeps pointing at
+Azure until step 6, so the new VMs can be tested on `gcp.whoknows.swag.dk` first and users see no
+downtime.
 
 1. **Create the VMs**: `terraform apply` in `core/`.
 2. **Add the GitHub secrets** in the table above.
-3. **TLS certificate on the server.** nginx cannot start without the certificate in
-   `/etc/letsencrypt`. Point the DNS record for `whoknows.swag.dk` at the server's public IP,
-   then on the server (nothing is on port 80 yet, so certbot can use it):
+3. **DNS.** Add an A record `gcp.whoknows.swag.dk` with the server's public IP. Lower the TTL of
+   `whoknows.swag.dk` and `www.whoknows.swag.dk` (e.g. to 300 seconds) at least one old TTL
+   before step 6, so the switch spreads quickly.
+4. **TLS certificate on the server.** nginx cannot start without the certificate in
+   `/etc/letsencrypt/live/whoknows.swag.dk/`. One certificate covers all three names. The main
+   domain still points at Azure, so Let's Encrypt cannot check it over HTTP; it checks DNS (TXT)
+   records instead:
 
    ```bash
    sudo apt-get install -y certbot
-   sudo certbot certonly --standalone -d whoknows.swag.dk -d www.whoknows.swag.dk
-   # Renew through nginx from now on, since nginx will hold port 80
    sudo mkdir -p /var/www/certbot
-   sudo certbot reconfigure --cert-name whoknows.swag.dk --webroot -w /var/www/certbot
+   sudo certbot certonly --manual --preferred-challenges dns \
+     --cert-name whoknows.swag.dk \
+     -d whoknows.swag.dk -d www.whoknows.swag.dk -d gcp.whoknows.swag.dk
    ```
 
-4. **Deploy**: re-run the latest deploy, or merge the next release. The database VM gets an empty
-   database with the tables from the migrations.
-5. **Copy the data from Azure.** Take a fresh backup on the Azure VM and restore it on the
-   database VM (see below). Do it while the site is quiet: users who sign up on the old VM after
-   the backup are not copied.
-6. **Turn off the Azure VM** once the site works on Google Cloud, and delete the `AZURE_VM_*`
+   certbot shows one TXT record at a time (`_acme-challenge.whoknows.swag.dk`,
+   `_acme-challenge.www.whoknows.swag.dk`, `_acme-challenge.gcp.whoknows.swag.dk`). Add each at
+   the DNS provider and press Enter for the next. Before the last Enter, check from your own
+   machine that all three are visible:
+
+   ```bash
+   for n in gcp. www. ""; do dig +short TXT _acme-challenge.${n}whoknows.swag.dk @1.1.1.1; done
+   ```
+
+   `sudo certbot certificates` should then list all three names. The TXT records can be deleted
+   afterwards. A certificate made with `--manual` does not renew by itself: step 7 fixes that.
+5. **Deploy**: re-run the latest deploy, or merge the next release. The database VM gets an empty
+   database with the tables from the migrations. Test the site on `https://gcp.whoknows.swag.dk`.
+6. **Copy the data and switch DNS.** Take a fresh backup on the Azure VM and restore it on the
+   database VM (see below). Then point `whoknows.swag.dk` and `www.whoknows.swag.dk` at the
+   server's public IP. Do it while the site is quiet: users who sign up on the old VM after the
+   backup are not copied.
+7. **Renew the certificate through nginx.** Once the main domain points at the server, switch
+   renewal to webroot (nginx serves `/var/www/certbot`) and reload nginx after each renewal. Do
+   it within 60 days of step 4; the certificate lasts 90:
+
+   ```bash
+   sudo certbot reconfigure --cert-name whoknows.swag.dk --webroot -w /var/www/certbot \
+     --deploy-hook "cd /srv/whoknows && docker compose exec nginx nginx -s reload"
+   sudo certbot renew --dry-run
+   ```
+
+   `reconfigure` runs a test renewal, so it fails while the main domain still points at Azure.
+8. **Turn off the Azure VM** once the site works on Google Cloud, and delete the `AZURE_VM_*`
    secrets.
 
 ## Restore a backup
