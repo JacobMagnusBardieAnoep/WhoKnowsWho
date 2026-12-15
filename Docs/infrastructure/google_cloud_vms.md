@@ -68,6 +68,9 @@ failure on the database or monitoring VM stops the deploy while the old app is s
 | `GCP_VM_SSH_KEY` | The private key that matches `ssh_public_key_path` in `core/terraform.tfvars` |
 | `SESSION_HASH_KEY`, `POSTGRES_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | Unchanged |
 
+The server pulls the private app image with the deploy job's own `GITHUB_TOKEN`: it logs in to
+ghcr.io just before the pull and out again right after, so no GitHub token is stored on the VM.
+
 The private IPs are not secrets: they are fixed in `core/variables.tf` and set at the top of
 `deploy.yaml`. If you change them in Terraform, change them in both places.
 
@@ -78,15 +81,7 @@ Cloud:
 
 1. **Create the VMs**: `terraform apply` in `core/`.
 2. **Add the GitHub secrets** in the table above.
-3. **Let the server pull the app image.** The image on ghcr.io is private, and the deploy runs
-   `docker compose pull app` on the server. Log in once with a GitHub token (classic) that has
-   only the `read:packages` scope; Docker keeps the login in `~/.docker/config.json`:
-
-   ```bash
-   docker login ghcr.io -u <github-username>   # paste the token as the password
-   ```
-
-4. **TLS certificate on the server.** nginx cannot start without the certificate in
+3. **TLS certificate on the server.** nginx cannot start without the certificate in
    `/etc/letsencrypt`. Point the DNS record for `whoknows.swag.dk` at the server's public IP,
    then on the server (nothing is on port 80 yet, so certbot can use it):
 
@@ -98,12 +93,12 @@ Cloud:
    sudo certbot reconfigure --cert-name whoknows.swag.dk --webroot -w /var/www/certbot
    ```
 
-5. **Deploy**: re-run the latest deploy, or merge the next release. The database VM gets an empty
+4. **Deploy**: re-run the latest deploy, or merge the next release. The database VM gets an empty
    database with the tables from the migrations.
-6. **Copy the data from Azure.** Take a fresh backup on the Azure VM and restore it on the
+5. **Copy the data from Azure.** Take a fresh backup on the Azure VM and restore it on the
    database VM (see below). Do it while the site is quiet: users who sign up on the old VM after
    the backup are not copied.
-7. **Turn off the Azure VM** once the site works on Google Cloud, and delete the `AZURE_VM_*`
+6. **Turn off the Azure VM** once the site works on Google Cloud, and delete the `AZURE_VM_*`
    secrets.
 
 ## Restore a backup

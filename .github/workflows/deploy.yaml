@@ -268,10 +268,16 @@ jobs:
       # replacing the app container keeps all data and sessions.
       - name: "Server: start nginx and the app"
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          # The image is private. This job's token can read it (packages: write) and stops
+          # working when the job ends, so no lasting credential is left on the VM.
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         with:
           host: ${{ secrets.GCP_SERVER_HOST }}
           username: ${{ secrets.GCP_VM_USER }}
           key: ${{ secrets.GCP_VM_SSH_KEY }}
+          envs: GHCR_TOKEN,GHCR_USER
           script: |
             set -e
             cd /srv/whoknows
@@ -283,7 +289,14 @@ jobs:
             # The container runs as uid/gid 10001 (see Dockerfile) and must own its data dir
             sudo mkdir -p "$DATA_MOUNT"
             sudo chown -R 10001:10001 "$DATA_MOUNT"
+
+            # Log in only for the pull. The trap logs out even if the pull fails, so the token
+            # does not stay in ~/.docker/config.json
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            trap 'docker logout ghcr.io > /dev/null' EXIT
             docker compose pull app < /dev/null
+            docker logout ghcr.io > /dev/null
+            trap - EXIT
 
             # Validate nginx.conf in a throwaway container BEFORE compose touches anything. If
             # this deploy recreates nginx (e.g. a new image tag), an invalid config would leave
