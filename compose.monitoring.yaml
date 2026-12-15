@@ -1,4 +1,4 @@
-# Production stack for the monitoring VM (core-infra: core-infra-monitoring, 10.0.2.11, no public
+# Production stack for the monitoring VM (core/: core-monitoring, 10.0.2.11, no public
 # IP). Runs Prometheus and Grafana. The service
 # definitions come from compose.yaml (extends); this file only changes what differs when the app
 # runs on another VM.

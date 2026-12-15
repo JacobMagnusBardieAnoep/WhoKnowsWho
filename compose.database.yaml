@@ -1,4 +1,4 @@
-# Production stack for the database VM (core-infra: core-infra-database, 10.0.2.12, no public IP).
+# Production stack for the database VM (core/: core-database, 10.0.2.12, no public IP).
 # Runs only PostgreSQL. The service definition comes from compose.yaml (extends); this file only
 # changes what differs when the app and the monitoring run on other VMs.
 #

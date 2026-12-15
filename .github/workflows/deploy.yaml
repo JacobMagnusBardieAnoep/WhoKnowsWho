@@ -16,7 +16,7 @@ permissions: {}
 env:
   # ghcr.io requires a lowercase image name
   IMAGE: ghcr.io/jacobmagnusbardieanoep/whoknows
-  # Private IPs of the three VMs, fixed in core-infra (variable "vms" in variables.tf).
+  # Private IPs of the three VMs, fixed in core/variables.tf (variable "vms").
   # Only the server also has a public IP: secrets.GCP_SERVER_HOST.
   SERVER_IP: 10.0.2.10
   MONITORING_IP: 10.0.2.11
@@ -82,7 +82,7 @@ jobs:
             ${{ env.IMAGE }}:${{ steps.source.outputs.sha }}
 
       # ==========================================================================================
-      # Three VMs (core-infra on Google Cloud): database, server and monitoring. Only the server has
+      # Three VMs (core/, on Google Cloud): database, server and monitoring. Only the server has
       # a public IP; the other two are reached with the server as SSH jump host (proxy_*).
       # Each VM gets compose.yaml plus its own compose.<role>.yaml, which reuses the services in
       # compose.yaml. The .env on each VM sets COMPOSE_FILE, so `docker compose` there always
