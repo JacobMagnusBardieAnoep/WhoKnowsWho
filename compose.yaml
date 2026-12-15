@@ -27,6 +27,27 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  # The scraper (backend/cmd/scraper) fetches selected web pages into the pages table. It is not
+  # a service: the "tools" profile keeps `docker compose up` from starting it, and it runs once
+  # per command, then exits. On the VM use scripts/run-scraper.sh, which passes flags on:
+  #   docker compose run --rm scraper -dry-run
+  # It is the same image as the app (a second binary next to it), and waits for the database and
+  # the migrations like the app does. Docs/search/scraper.md explains what it fetches and why.
+  scraper:
+    build: .
+    image: ${APP_IMAGE:-whoknows}
+    profiles: ["tools"]
+    entrypoint: ["./whoknows-scraper"]
+    environment:
+      # The same database as the app's
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
   # Applies the SQL files in migrations/ that the database has not had yet, then exits (see
   # migrations/apply.sh). It runs on every `docker compose up`, so a new migration reaches a
   # database that already holds data, such as production. If a migration fails, the container
