@@ -34,6 +34,19 @@ libxml2, the same base-image lag that `apk upgrade` solves for our own image.
 |---|---|---|
 | The nginx version is not shown in the `Server` header or on error pages | `server_tokens off` in `nginx.conf` | `curl -sI https://whoknows.swag.dk/ \| grep -i server` prints `Server: nginx` |
 | Prometheus and the Grafana port are bound to localhost; Grafana is public only through nginx | `ports:` in `compose.yaml` | `sudo ss -tlnp` on the VM shows `127.0.0.1:9090` and `127.0.0.1:3000` |
+| HTTPS only: browsers go straight to HTTPS for a year (HSTS) | `Strict-Transport-Security` in `nginx.conf` | `curl -sI https://whoknows.swag.dk/ \| grep -i strict` |
+| The app's pages run scripts, styles and images from our own site only, never inline code, so HTML that slips into a page cannot run JavaScript | `Content-Security-Policy` in `nginx.conf`; the search page's script is in `frontend/static/search.js` | `curl -sI https://whoknows.swag.dk/ \| grep -i content-security`; the browser console shows no CSP errors |
+| Our pages cannot be shown inside another site's frame (clickjacking) | `X-Frame-Options: DENY` and `frame-ancestors 'none'` | `curl -sI https://whoknows.swag.dk/ \| grep -i x-frame` |
+| Browsers do not guess a file's type from its content | `X-Content-Type-Options: nosniff` | `curl -sI https://whoknows.swag.dk/static/style.css \| grep -i nosniff` |
+| Links to other sites send our domain, not the full URL with the search query | `Referrer-Policy: strict-origin-when-cross-origin` | `curl -sI https://whoknows.swag.dk/ \| grep -i referrer` |
+
+Grafana (`/grafana/`) and Swagger UI (`/swagger/`) need inline scripts, so they get no
+Content-Security-Policy from nginx. Grafana sends its own `X-Frame-Options` and
+`X-Content-Type-Options`, so nginx does not add them there either. Tested on 2026-12-15 with the
+compose stack behind nginx and a headless Chromium: search (button and Enter), register, log
+out, log in, weather, about, Swagger UI and Grafana all work with no CSP errors. Grafana Live's
+WebSocket fails (`/grafana/api/live/ws` answers 400) with and without these headers: nginx does
+not pass WebSocket upgrades on to Grafana. Dashboards still load and refresh without it.
 
 ## VM
 

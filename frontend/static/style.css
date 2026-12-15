@@ -164,3 +164,8 @@ button:active {
   color: #c0392b;
   margin: 0;
 }
+
+/* About page: was an inline style attribute, which the Content-Security-Policy does not allow */
+.about-image {
+  height: 50vh;
+}
