@@ -1,5 +1,9 @@
 {{define "layout"}} <!-- defined as layout, to render html pages with a layout. (See L. 25 main.go) -->
 <!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<!-- Without this, phones draw the page 980 px wide and shrink it, so the text is too small to read -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if .Title}}{{.Title}}{{else}}¿Who Knows?{{end}}</title>
 <link rel="stylesheet" type="text/css" href="/static/style.css">
 <div class="page">
