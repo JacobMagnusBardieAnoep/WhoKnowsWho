@@ -13,7 +13,7 @@ links the PR that holds the change; a decision counts once its PR is merged.
 | ... with the any-word fallback (#179), legacy pages only | 18% | same | same |
 | ... with both | **8%** (2% of different queries) | same | same |
 | How the simulator searches | `GET /?q=` 1,758 times, `GET /api/search?q=` 457, never with `language` | nginx log | [scraper.md](search/scraper.md) |
-| Scraper run, all seeds | 47 pages in 46 s, at most 36 MB RAM | Built binary into a local database, `/usr/bin/time` | [scraper.md](search/scraper.md) |
+| Scraper run, all seeds | 47 pages in 46 s, at most 36 MB RAM; later 46 seeds, all extracted | Built binary into a local database, `/usr/bin/time` | [scraper.md](search/scraper.md) |
 | Search with the GIN index, 47,000 pages | 52 ms (`premier league`), 0.3 ms (word not found) | `EXPLAIN ANALYZE` on a local copy | [indexes.md](database/indexes.md) |
 | Same without the index / with the old `ILIKE` | 790 ms / 3,700 ms (word not found) | same | same |
 | Writing one `search_log` row | 1–6 ms | `\timing` in psql, local | [search_logging.md](search/search_logging.md) |
@@ -51,8 +51,9 @@ links the PR that holds the change; a decision counts once its PR is merged.
   "Server running on :8080" and exits with code 0.
 - Grafana Live's WebSocket (`/grafana/api/live/ws`) answers 400 because nginx does not pass
   WebSocket upgrades on. Dashboards still load.
-- Ranking: `python` lists "Quantum programming" before pages that are more about Python, because
-  `ts_rank` counts occurrences without taking the page length into account.
+- `python` is the most frequent search (59 times) but no page was about Python: it always found
+  pages that mention it, so it was never on the list of empty searches. #177 now seeds Python
+  and Java too.
 - Searches still empty after #177 and #179: Danish words only on Danish pages (`kollision`,
   `sygdom`), `livescore` (no page), `ekstrabladet` (the page says "Ekstra Bladet").
 
