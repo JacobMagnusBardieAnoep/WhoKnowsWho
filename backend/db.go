@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" PostgreSQL driver for database/sql
 )
@@ -18,6 +19,9 @@ var db *sql.DB
 // maxOpenConns caps the connections the app holds open. PostgreSQL allows 100 by default, so the
 // app must not open one per concurrent request.
 const maxOpenConns = 10
+
+// maxIdleTime is how long an unused connection stays open before it is closed.
+const maxIdleTime = 5 * time.Minute
 
 // The tables are not created here. They are defined by the SQL migrations in migrations/,
 // which the compose migrate service applies before the app starts. The app only expects them
@@ -41,7 +45,7 @@ func initDB() *sql.DB {
 	if err != nil { // function returns nil for its error if it succeeds.
 		log.Fatalf("failed to open database: %v", err)
 	}
-	conn.SetMaxOpenConns(maxOpenConns)
+	configurePool(conn)
 
 	// The error never includes the password, so it is safe to log
 	if err := conn.PingContext(context.Background()); err != nil {
@@ -54,6 +58,19 @@ func initDB() *sql.DB {
 
 	fmt.Println("Database ready")
 	return conn
+}
+
+// configurePool sets how many connections the app keeps open to PostgreSQL, and for how long.
+func configurePool(conn *sql.DB) {
+	conn.SetMaxOpenConns(maxOpenConns)
+	// Keep every open connection for the next request. Go keeps only 2 idle by default, so under
+	// load it closes the others after each request and opens new ones for the next: each new
+	// connection needs a DNS lookup of db and a new PostgreSQL process. In the load test on
+	// 2026-12-15 one such lookup timed out while the VM's disk was busy, and a search failed.
+	conn.SetMaxIdleConns(maxOpenConns)
+	// Close connections that have been idle for 5 minutes, so a quiet night does not keep ten
+	// PostgreSQL processes in the VM's memory
+	conn.SetConnMaxIdleTime(maxIdleTime)
 }
 
 // seedPagesJSON holds the legacy app's 51 searchable pages (archived Wikipedia articles),
