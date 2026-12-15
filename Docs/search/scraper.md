@@ -40,7 +40,9 @@ What is extracted from a page:
 The simulator's searches are the only real demand data we have. The nginx access log on the VM
 holds 2,167 searches over 6 days (up to 2026-12-15). **59% of them found nothing**, because the
 `pages` table only had the 51 legacy articles. The seeds are pages that answer the most frequent
-searches that found nothing.
+searches that found nothing. **We chose them by hand, once (2026-12-15), from that log**: the
+scraper itself does not know what people search, it fetches the list it is given. See
+"Limitations" for what it would take to let the scraper choose.
 
 | Searches in the log | Seeds |
 |---|---|
@@ -149,6 +151,14 @@ How it would scale further, if the number of pages had to grow by orders of magn
 - No JavaScript rendering: a page that builds its text in the browser gives too little text and
   is skipped.
 - Only UTF-8 pages in Danish or English are stored.
+- The seed list is a one-off, hand-made choice. When the searches change, someone has to look
+  at the searches that found nothing again (`scripts/search-stats.sql` once search logging, #175,
+  is live) and update `seeds.txt`. Letting the scraper do this itself means turning a search into
+  a page URL, and the obvious tool, Wikipedia's search API, sits under `/w/` and `/api/`, which
+  its robots.txt closes to crawlers (the API is meant for programs under Wikimedia's own API
+  rules, but this scraper promises to follow robots.txt for every request). Guessing the article
+  from the words (`premier league` → `/wiki/Premier_League`) is allowed but often misses or lands
+  on a disambiguation page.
 - Titles must be unique in `pages`. A page whose title is already used by another URL (for
   example one of the 51 legacy articles) is skipped with the reason "title already used".
 - Link following only keeps links on the same host, without query string, and without a colon in
