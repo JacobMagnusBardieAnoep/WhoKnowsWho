@@ -74,4 +74,12 @@ The VM (Standard_B2ats_v2) has 1 GiB of RAM and a 2 GB swap file. Measured with 
 
 Grafana is the largest by far. Because part of it sits in swap, the first dashboard request after a quiet period takes about a second, and the site gets slow for a moment when something else needs memory, such as a deploy or the nightly backup.
 
+The load test on 2026-12-15 showed how slow (#188). Grafana 13.4.0 had 114 MB in RAM and 111 MB in swap, and ran 15 datasource plugin processes. While the dashboard was open, each 30-second refresh paged Grafana back in and pushed the app and PostgreSQL out to swap. The VM then waited on the disk 86–96% of the time, and every route took up to 30 seconds, `GET /` too. With the dashboard closed, the VM was 97–98% idle.
+
+Since then compose.yaml:
+
+- Loads only Grafana's Prometheus plugin (`GF_PLUGINS_DISABLE_PLUGINS`), which saves about 75 MB.
+- Keeps the app and the database out of swap: `memswap_limit` equals `mem_limit`. When memory runs short, the kernel takes it from Grafana and Prometheus.
+- Caps Grafana at 320 MB, so a slow dashboard slows down only Grafana. Measured locally, Grafana peaks at 253 MB while it answers every panel.
+
 The kernel used to reserve 192 MB for crash dumps, although the kdump service is disabled. The reservation was removed on 2026-12-08 (`sudo grubby --update-kernel=ALL --remove-args="crashkernel"`, then a reboot), which raised the usable memory from 695 MB to 887 MB. Check: `cat /sys/kernel/kexec_crash_size` prints `0`.

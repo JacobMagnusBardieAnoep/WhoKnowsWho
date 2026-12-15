@@ -18,7 +18,8 @@ https://en.wikipedia.org/wiki/Fulham_F.C.
 https://en.wikipedia.org/wiki/Stadium
 # Danish news and people: "b.t. nyheder", "ekstrabladet", "anja andersen", "helle thomsen",
 # "anders holch povlsen", "simone biles", "disney plus", "skeleton"
-https://en.wikipedia.org/wiki/B.T.
+# (/wiki/B.T. is a disambiguation page, which the scraper skips; the newspaper is "B.T. (tabloid)")
+https://en.wikipedia.org/wiki/B.T._(tabloid)
 https://en.wikipedia.org/wiki/Ekstra_Bladet
 https://en.wikipedia.org/wiki/Anja_Andersen
 https://en.wikipedia.org/wiki/Helle_Thomsen
