@@ -280,28 +280,3 @@ resource "google_compute_instance" "private" {
     }
   }
 }
-
-# ==============================================================================================
-# Renames: the network resources were called core_infra. These tell Terraform to rename them in
-# the state instead of destroying and recreating them. Safe to delete after one apply.
-# ==============================================================================================
-
-moved {
-  from = google_compute_network.core_infra
-  to   = google_compute_network.core
-}
-
-moved {
-  from = google_compute_subnetwork.core_infra
-  to   = google_compute_subnetwork.core
-}
-
-moved {
-  from = google_compute_router.core_infra
-  to   = google_compute_router.core
-}
-
-moved {
-  from = google_compute_router_nat.core_infra
-  to   = google_compute_router_nat.core
-}
