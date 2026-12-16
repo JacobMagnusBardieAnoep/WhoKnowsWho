@@ -80,7 +80,7 @@ Run this command from the repository root. It uses the pinned Swagger generator 
 
 ## Service level agreement
 
-What we promise users (uptime, response time, incident handling, security, compliance): [`Docs/sla/sla.md`](Docs/sla/sla.md). Our own targets and the Prometheus queries that measure them: [`Docs/sla/slo_sli.md`](Docs/sla/slo_sli.md).
+Uptime, response time, incident handling, security and compliance: [`Docs/sla/sla.md`](Docs/sla/sla.md).
 
 ## Conventions
 
