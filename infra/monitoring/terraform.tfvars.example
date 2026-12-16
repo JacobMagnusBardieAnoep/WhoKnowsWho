@@ -1,0 +1,6 @@
+# Optional. Copy to terraform.tfvars to override a default from variables.tf.
+# terraform.tfvars is ignored by git.
+
+# region              = "eu-north-1"
+# instance_type       = "t3.micro"
+# ssh_public_key_path = "~/.ssh/whoknows-monitoring.pub"
