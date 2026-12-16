@@ -78,6 +78,10 @@ make spec
 
 Run this command from the repository root. It uses the pinned Swagger generator version. Commit the generated files alongside any annotation changes. CI runs `make spec-check` and fails if regeneration changes the committed specification.
 
+## Service level agreement
+
+Uptime, response time, incident handling, security and compliance: [`Docs/sla/sla.md`](Docs/sla/sla.md).
+
 ## Conventions
 
 Branching, commit messages, pull requests and releases: [`Docs/conventions_contract/`](Docs/conventions_contract)
