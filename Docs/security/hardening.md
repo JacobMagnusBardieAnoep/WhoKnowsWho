@@ -33,20 +33,22 @@ libxml2, the same base-image lag that `apk upgrade` solves for our own image.
 | What | Where | Check |
 |---|---|---|
 | The nginx version is not shown in the `Server` header or on error pages | `server_tokens off` in `nginx.conf` | `curl -sI https://whoknows.swag.dk/ \| grep -i server` prints `Server: nginx` |
-| Prometheus and the Grafana port are bound to localhost; Grafana is public only through nginx | `ports:` in `compose.yaml` | `sudo ss -tlnp` on the VM shows `127.0.0.1:9090` and `127.0.0.1:3000` |
+| Prometheus and the Grafana port are bound to localhost on the monitoring VM, and its firewall only opens 22, 80 and 443; Grafana is public only through nginx | `ports:` in `compose.yaml`; the security group in `infra/monitoring/main.tf` | `sudo ss -tlnp` on the monitoring VM shows `127.0.0.1:9090` and `127.0.0.1:3000` |
+| The app's metrics answer the monitoring VM only | `allow` and `deny all` on `/metrics` in `nginx.conf` | `curl -s -o /dev/null -w '%{http_code}\n' https://whoknows.swag.dk/metrics` prints `403` from anywhere else |
 | HTTPS only: browsers go straight to HTTPS for a year (HSTS) | `Strict-Transport-Security` in `nginx.conf` | `curl -sI https://whoknows.swag.dk/ \| grep -i strict` |
 | The app's pages run scripts, styles and images from our own site only, never inline code, so HTML that slips into a page cannot run JavaScript | `Content-Security-Policy` in `nginx.conf`; the search page's script is in `frontend/static/search.js` | `curl -sI https://whoknows.swag.dk/ \| grep -i content-security`; the browser console shows no CSP errors |
 | Our pages cannot be shown inside another site's frame (clickjacking) | `X-Frame-Options: DENY` and `frame-ancestors 'none'` | `curl -sI https://whoknows.swag.dk/ \| grep -i x-frame` |
 | Browsers do not guess a file's type from its content | `X-Content-Type-Options: nosniff` | `curl -sI https://whoknows.swag.dk/static/style.css \| grep -i nosniff` |
 | Links to other sites send our domain, not the full URL with the search query | `Referrer-Policy: strict-origin-when-cross-origin` | `curl -sI https://whoknows.swag.dk/ \| grep -i referrer` |
 
-Grafana (`/grafana/`) and Swagger UI (`/swagger/`) need inline scripts, so they get no
-Content-Security-Policy from nginx. Grafana sends its own `X-Frame-Options` and
-`X-Content-Type-Options`, so nginx does not add them there either. Tested on 2026-12-15 with the
-compose stack behind nginx and a headless Chromium: search (button and Enter), register, log
-out, log in, weather, about, Swagger UI and Grafana all work with no CSP errors. Grafana Live's
-WebSocket fails (`/grafana/api/live/ws` answers 400) with and without these headers: nginx does
-not pass WebSocket upgrades on to Grafana. Dashboards still load and refresh without it.
+Swagger UI (`/swagger/`) needs inline scripts, so it gets no Content-Security-Policy from nginx.
+Tested on 2026-12-15 with the compose stack behind nginx and a headless Chromium: search (button
+and Enter), register, log out, log in, weather, about and Swagger UI all work with no CSP errors.
+
+Grafana is not behind this nginx: the monitoring VM has its own nginx
+([monitoring_vm.md](../monitoring/monitoring_vm.md)). It adds the same
+`Strict-Transport-Security` header, and Grafana sends its own `X-Frame-Options: deny` and
+`X-Content-Type-Options: nosniff` (checked on 2026-12-16 with `curl -sI`).
 
 ## VM
 
@@ -55,7 +57,10 @@ not pass WebSocket upgrades on to Grafana. Dashboards still load and refresh wit
 | SSH accepts keys only: no password login, no root login | `sudo sshd -T \| grep -E '^(passwordauthentication\|permitrootlogin)'` prints `no` for both |
 | fail2ban bans an address for 10 minutes after 5 failed SSH logins within 10 minutes | `sudo fail2ban-client status sshd` shows the jail, the failed logins and the banned addresses |
 
-fail2ban is set up by hand on the VM, not by the deploy: the packages `fail2ban-server` and
+Both rows hold for both VMs. On the monitoring VM, fail2ban is installed on the first boot by
+`infra/monitoring/setup.sh`, and Ubuntu turns the `sshd` jail on by default.
+
+On the site VM fail2ban is set up by hand, not by the deploy: the packages `fail2ban-server` and
 `fail2ban-systemd` from EPEL, enabled with `sudo systemctl enable --now fail2ban`. The VM has no
 firewalld, so the bans are nftables rules. `/etc/fail2ban/jail.local`:
 

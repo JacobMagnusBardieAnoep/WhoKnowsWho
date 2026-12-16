@@ -1,0 +1,39 @@
+# Production stack for the site VM (Azure): nginx, the app, PostgreSQL, the migrate job and the
+# scraper. Prometheus and Grafana are not here: in production they run on their own VM, from
+# compose.monitoring.yaml (Docs/monitoring/monitoring_vm.md).
+#
+# Every service is taken unchanged from compose.yaml (extends), so there is one definition of
+# each service and this file only says which of them run on this VM.
+#
+# On the VM the deploy workflow writes COMPOSE_FILE=compose.server.yaml into .env, so plain
+# `docker compose ...` commands there (and scripts/backup-db.sh, scripts/run-scraper.sh) use
+# this file.
+services:
+  app:
+    extends:
+      file: compose.yaml
+      service: app
+
+  migrate:
+    extends:
+      file: compose.yaml
+      service: migrate
+
+  db:
+    extends:
+      file: compose.yaml
+      service: db
+
+  nginx:
+    extends:
+      file: compose.yaml
+      service: nginx
+
+  scraper:
+    extends:
+      file: compose.yaml
+      service: scraper
+
+volumes:
+  whoknows-data:
+  postgres-data:

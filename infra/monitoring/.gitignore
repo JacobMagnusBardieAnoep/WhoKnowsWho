@@ -1,0 +1,7 @@
+# Terraform's working files and the state, which records what exists in AWS. The state is kept
+# outside git because it can contain secrets.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
