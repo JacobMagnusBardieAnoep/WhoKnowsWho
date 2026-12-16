@@ -116,13 +116,12 @@ services:
       - /var/www/certbot:/var/www/certbot:ro,z
     depends_on:
       - app
-      # nginx resolves the grafana upstream at startup, so grafana must be created first
-      - grafana
     restart: unless-stopped
 
   # Fetches the app's /metrics (app:9091) over the compose network every few seconds and stores
-  # the history. Published on 127.0.0.1 only: reachable locally or through an SSH tunnel on the
-  # VM, never from the internet.
+  # the history. Published on 127.0.0.1 only: reachable locally or through an SSH tunnel, never
+  # from the internet. In production Prometheus and Grafana run on their own VM, from
+  # compose.monitoring.yaml (Docs/monitoring/monitoring_vm.md).
   prometheus:
     image: prom/prometheus:v3.16.0
     command:
@@ -140,15 +139,15 @@ services:
       - app
     restart: unless-stopped
 
-  # Draws the metrics Prometheus stores. Public through nginx at /grafana/: anyone can view the
-  # dashboards, only the admin can change them. See Docs/monitoring/prometheus_grafana.md.
+  # Draws the metrics Prometheus stores. Anyone can view the dashboards, only the admin can
+  # change them. See Docs/monitoring/prometheus_grafana.md.
   grafana:
     image: grafana/grafana:13.4.0
     env_file:
       # Local defaults (admin/admin, localhost URL), committed
       - monitoring/grafana/defaults.env
-      # On the VM the deploy workflow writes the real admin password and public URL here, which
-      # override the defaults. Locally the file doesn't exist, which is fine.
+      # On the monitoring VM the deploy workflow writes the real admin password and public URL
+      # here, which override the defaults. Locally the file doesn't exist, which is fine.
       - path: grafana.env
         required: false
     environment:

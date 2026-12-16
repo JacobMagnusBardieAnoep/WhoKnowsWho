@@ -1,0 +1,46 @@
+# Production stack for the monitoring VM (AWS, created by infra/monitoring): Prometheus, Grafana
+# and Caddy. Prometheus and Grafana are taken from compose.yaml (extends); this file only changes
+# what differs when the app runs on another VM. See Docs/monitoring/monitoring_vm.md.
+#
+# On the VM the deploy workflow writes COMPOSE_FILE=compose.monitoring.yaml and MONITORING_HOST
+# into .env, so plain `docker compose ...` commands there use this file.
+services:
+  prometheus:
+    extends:
+      file: compose.yaml
+      service: prometheus
+    # The app is on the site VM: Prometheus fetches its metrics over HTTPS, through that VM's
+    # nginx (monitoring/prometheus.production.yml), instead of over a compose network
+    volumes: !override
+      - ./monitoring/prometheus.production.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on: !reset []
+
+  grafana:
+    extends:
+      file: compose.yaml
+      service: grafana
+
+  # Serves Grafana to the internet over HTTPS. Caddy gets and renews the Let's Encrypt
+  # certificate for MONITORING_HOST by itself, so nothing is set up by hand on this VM.
+  caddy:
+    image: caddy:2.11.9-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MONITORING_HOST: ${MONITORING_HOST:?set MONITORING_HOST to the public name of this VM}
+    volumes:
+      - ./monitoring/Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificate and its key: kept in a volume, so a restart does not ask for a new one
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - grafana
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:
+  caddy-data:
+  caddy-config:

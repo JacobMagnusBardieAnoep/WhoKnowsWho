@@ -1,0 +1,17 @@
+# Prometheus configuration for production, where Prometheus runs on the monitoring VM
+# (compose.monitoring.yaml). The local setup uses prometheus.yml next to this file.
+
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # The app's metrics, fetched from the outside: over the internet and HTTPS, through nginx on
+  # the site VM, which passes /metrics on to the app's port 9091 for this VM's IP only
+  # (nginx.conf). So `up` is 0 whenever the site VM, its network, nginx or the app is down.
+  # The job name is the same as locally, so the dashboards and the old history fit both.
+  - job_name: whoknows
+    scrape_interval: 5s
+    scheme: https
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["whoknows.swag.dk:443"]

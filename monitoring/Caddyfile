@@ -1,0 +1,17 @@
+# Web server of the monitoring VM (compose.monitoring.yaml). MONITORING_HOST is the VM's public
+# name, from /srv/whoknows/.env. Caddy redirects HTTP to HTTPS and manages the certificate.
+{$MONITORING_HOST} {
+	# Browsers use HTTPS for this host for a year without trying HTTP first
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Grafana serves itself under /grafana/ (GF_SERVER_SERVE_FROM_SUB_PATH in compose.yaml), so
+	# the path is passed on unchanged. Prometheus is not exposed.
+	handle /grafana* {
+		reverse_proxy grafana:3000
+	}
+
+	# Nothing else lives here: send visitors to the dashboards
+	handle {
+		redir * /grafana/
+	}
+}
