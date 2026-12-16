@@ -107,7 +107,7 @@ GitHub secrets for the monitoring VM: `MONITORING_VM_HOST` (the IP), `MONITORING
 To look at Prometheus directly, open an SSH tunnel and browse to http://localhost:9090:
 
 ```bash
-ssh -L 9090:localhost:9090 ubuntu@13.62.133.221
+ssh -i ~/.ssh/whoknows-monitoring -L 9090:localhost:9090 ubuntu@13.62.133.221
 ```
 
 ## What can go wrong
