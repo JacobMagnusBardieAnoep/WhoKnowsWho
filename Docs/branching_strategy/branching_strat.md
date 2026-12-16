@@ -105,15 +105,15 @@ We merge and do not rebase shared history:
 - **Process was not enforced from day one.** Early PRs (#27, #29, #30) reached `dev` with no review and no
   checks. We added the rulesets afterwards.
 - **Release PR freeze.** We should not merge into `dev` while a release PR is open, which briefly blocks work.
-- **Stale branches.** Merged branches are not yet deleted automatically, so old branches pile up in the
-  repository.
+- **Stale branches.** Merged branches were not deleted automatically, so old branches piled up in the
+  repository. GitHub now deletes a branch when its PR is merged.
 
 ## 4. Revisions and improvements (updated during the course)
 
 | Change | Status |
 | --- | --- |
 | Drop the approving review on the `dev` to `main` release PR (too slow with review on both branches) | Done |
-| Automatically delete branches after merge (GitHub "Automatically delete head branches" setting) | Planned |
+| Automatically delete branches after merge (GitHub "Automatically delete head branches" setting) | Done |
 | Release to `main` at least once a week | Intended, not always met |
 | Clean up the existing stale branches | Planned |
 
