@@ -33,7 +33,7 @@ libxml2, the same base-image lag that `apk upgrade` solves for our own image.
 | What | Where | Check |
 |---|---|---|
 | The nginx version is not shown in the `Server` header or on error pages | `server_tokens off` in `nginx.conf` | `curl -sI https://whoknows.swag.dk/ \| grep -i server` prints `Server: nginx` |
-| Prometheus and the Grafana port are bound to localhost on the monitoring VM, and its firewall only opens 22, 80 and 443; Grafana is public only through Caddy | `ports:` in `compose.yaml`; the security group in `infra/monitoring/main.tf` | `sudo ss -tlnp` on the monitoring VM shows `127.0.0.1:9090` and `127.0.0.1:3000` |
+| Prometheus and the Grafana port are bound to localhost on the monitoring VM, and its firewall only opens 22, 80 and 443; Grafana is public only through nginx | `ports:` in `compose.yaml`; the security group in `infra/monitoring/main.tf` | `sudo ss -tlnp` on the monitoring VM shows `127.0.0.1:9090` and `127.0.0.1:3000` |
 | The app's metrics answer the monitoring VM only | `allow` and `deny all` on `/metrics` in `nginx.conf` | `curl -s -o /dev/null -w '%{http_code}\n' https://whoknows.swag.dk/metrics` prints `403` from anywhere else |
 | HTTPS only: browsers go straight to HTTPS for a year (HSTS) | `Strict-Transport-Security` in `nginx.conf` | `curl -sI https://whoknows.swag.dk/ \| grep -i strict` |
 | The app's pages run scripts, styles and images from our own site only, never inline code, so HTML that slips into a page cannot run JavaScript | `Content-Security-Policy` in `nginx.conf`; the search page's script is in `frontend/static/search.js` | `curl -sI https://whoknows.swag.dk/ \| grep -i content-security`; the browser console shows no CSP errors |
@@ -45,8 +45,8 @@ Swagger UI (`/swagger/`) needs inline scripts, so it gets no Content-Security-Po
 Tested on 2026-12-15 with the compose stack behind nginx and a headless Chromium: search (button
 and Enter), register, log out, log in, weather, about and Swagger UI all work with no CSP errors.
 
-Grafana is not behind this nginx: Caddy on the monitoring VM serves it
-([monitoring_vm.md](../monitoring/monitoring_vm.md)). Caddy adds the same
+Grafana is not behind this nginx: the monitoring VM has its own nginx
+([monitoring_vm.md](../monitoring/monitoring_vm.md)). It adds the same
 `Strict-Transport-Security` header, and Grafana sends its own `X-Frame-Options: deny` and
 `X-Content-Type-Options: nosniff` (checked on 2026-12-16 with `curl -sI`).
 

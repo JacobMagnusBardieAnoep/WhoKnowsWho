@@ -11,7 +11,7 @@ In production Prometheus and Grafana run on their own VM, apart from the site. [
 - The app serves `/metrics` on its internal port 9091.
 - `prometheus` scrapes it every 5 seconds and keeps 30 days of history, at most 1 GB, in the `prometheus-data` volume. Locally it scrapes `app:9091` over the compose network ([monitoring/prometheus.yml](../../monitoring/prometheus.yml)); in production it scrapes `https://whoknows.swag.dk/metrics`, which the site's nginx serves to the monitoring VM only ([monitoring/prometheus.production.yml](../../monitoring/prometheus.production.yml)).
 - `grafana` reads from `http://prometheus:9090` and stores users and settings in the `grafana-data` volume.
-- In production Caddy on the monitoring VM serves Grafana over HTTPS. That is the only part reachable from the internet.
+- In production nginx on the monitoring VM serves Grafana over HTTPS. That is the only part reachable from the internet.
 
 Prometheus (9090) and Grafana (3000) are published on `127.0.0.1` only, so they can be reached from the machine itself or through an SSH tunnel, but not from outside.
 

@@ -35,7 +35,7 @@ codes and counts ([metrics.md](metrics.md)).
              |                                             |
              v                                             v
 +--- site VM (Azure) -----------+           +--- monitoring VM (AWS) ------------+
-| nginx :443                    |           | Caddy :443                         |
+| nginx :443                    |           | nginx :443                         |
 |   /         -> app:8080       |  HTTPS    |   /grafana/ -> grafana:3000        |
 |   /metrics  -> app:9091  <----+-----------+-- Prometheus, every 5 s            |
 |   /grafana  -> 302 to the     |  only     | Grafana reads from Prometheus      |
@@ -55,22 +55,25 @@ codes and counts ([metrics.md](metrics.md)).
   nginx on the site VM passes `https://whoknows.swag.dk/metrics` on to it, for the monitoring
   VM's fixed IP only (`allow` in [`nginx.conf`](../../nginx.conf)); everyone else gets 403.
   Prometheus' side is [`monitoring/prometheus.production.yml`](../../monitoring/prometheus.production.yml).
-- **Grafana and HTTPS.** [Caddy](https://caddyserver.com) serves Grafana to the internet
-  ([`monitoring/Caddyfile`](../../monitoring/Caddyfile)). It gets and renews the Let's Encrypt
-  certificate by itself, so nothing is set up by hand on this VM. Prometheus (9090) and
-  Grafana's own port (3000) are not reachable from outside: the VM's firewall only opens 22, 80
-  and 443.
+- **Grafana and HTTPS.** nginx serves Grafana to the internet, with the same image as on the
+  site VM and its own config ([`monitoring/nginx.conf.template`](../../monitoring/nginx.conf.template)).
+  certbot on the VM gets the Let's Encrypt certificate: the deploy runs
+  [`monitoring/get-certificate.sh`](../../monitoring/get-certificate.sh), which asks for one when
+  the VM has none for its name and otherwise does nothing. certbot's timer then renews it and
+  reloads nginx, so nothing is set up by hand on this VM. Check:
+  `sudo certbot renew --dry-run --run-deploy-hooks` on the VM. Prometheus (9090) and Grafana's
+  own port (3000) are not reachable from outside: the VM's firewall only opens 22, 80 and 443.
 - **The name.** Only one of us can add DNS records under `swag.dk`, so the VM's name is built
   from its IP with [sslip.io](https://sslip.io), which answers `13-62-133-221.sslip.io` with
   `13.62.133.221`. To move to a name such as `monitoring.whoknows.swag.dk`: add an A record to
   the IP, then change `MONITORING_HOST` in [`deploy.yaml`](../../.github/workflows/deploy.yaml)
-  and the redirect in `nginx.conf`, and release.
+  and the redirect in `nginx.conf`, and release. The deploy gets the certificate for the new name.
 
 ## The VM is created with Terraform
 
 [`infra/monitoring`](../../infra/monitoring) creates everything in AWS: the VM (t3.micro, Ubuntu
 24.04, 16 GB disk), a fixed public IP, the firewall and the SSH key. On its first boot the VM
-runs [`setup.sh`](../../infra/monitoring/setup.sh): Docker, 1 GB of swap and fail2ban.
+runs [`setup.sh`](../../infra/monitoring/setup.sh): Docker, certbot, 1 GB of swap and fail2ban.
 
 ```bash
 cd infra/monitoring
@@ -97,8 +100,8 @@ an IAM user with the `AmazonEC2FullAccess` policy, and the public SSH key from
 
 A release to `main` deploys both VMs ([`deploy.yaml`](../../.github/workflows/deploy.yaml)):
 first the site VM as before, then the `deploy-monitoring` job, which copies `compose.yaml`,
-`compose.monitoring.yaml` and `monitoring/` to the monitoring VM, checks the Prometheus and Caddy
-config files, and starts the stack. It ends by checking that Grafana answers over HTTPS and that
+`compose.monitoring.yaml` and `monitoring/` to the monitoring VM, gets the certificate if it is
+missing, checks the Prometheus and nginx config files, and starts the stack. It ends by checking that Grafana answers over HTTPS and that
 Prometheus reaches the app (`up == 1`). A release is only tagged when both VMs are deployed.
 
 GitHub secrets for the monitoring VM: `MONITORING_VM_HOST` (the IP), `MONITORING_VM_USER`

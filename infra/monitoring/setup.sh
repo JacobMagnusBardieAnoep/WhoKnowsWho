@@ -33,6 +33,13 @@ systemctl restart ssh
 apt-get install -y fail2ban
 systemctl enable --now fail2ban
 
+# certbot gets and renews the Let's Encrypt certificate for nginx. The deploy asks for the
+# certificate (monitoring/get-certificate.sh), because only the deploy knows the VM's public
+# name. The package's systemd timer then renews it. certbot writes its challenge files to
+# /var/www/certbot, which nginx serves.
+apt-get install -y certbot
+install -d /var/www/certbot
+
 # The deploy workflow logs in as ubuntu, runs docker and writes to /srv/whoknows
 usermod -aG docker ubuntu
 install -d -o ubuntu -g ubuntu /srv/whoknows

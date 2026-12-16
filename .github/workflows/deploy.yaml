@@ -226,7 +226,7 @@ jobs:
             exit 1
 
   # ============================================================================================
-  # Monitoring VM (AWS, created by infra/monitoring): Prometheus, Grafana and Caddy, from
+  # Monitoring VM (AWS, created by infra/monitoring): Prometheus, Grafana and nginx, from
   # compose.monitoring.yaml. It runs after the site VM, because Prometheus fetches the app's
   # metrics through the site's nginx, and the check at the end waits for that to work.
   # ============================================================================================
@@ -284,27 +284,36 @@ jobs:
           host: ${{ secrets.MONITORING_VM_HOST }}
           username: ${{ secrets.MONITORING_VM_USER }}
           key: ${{ secrets.MONITORING_VM_SSH_KEY }}
+          envs: MONITORING_HOST
           script: |
             set -e
             cd /srv/whoknows
             docker compose pull --quiet < /dev/null
 
+            # nginx does not start without its certificate. This asks Let's Encrypt for one on
+            # the first deploy and when the VM gets a new name; otherwise it does nothing.
+            bash monitoring/get-certificate.sh "$MONITORING_HOST" < /dev/null
+
             # Check the two config files in throwaway containers BEFORE anything is restarted, so
-            # a mistake in them fails the deploy here and the running stack keeps its old config
+            # a mistake in them fails the deploy here and the running stack keeps its old config.
+            # --add-host stands in for the "grafana" upstream, as for "app" on the site VM.
             docker compose run --rm --no-deps -T --entrypoint promtool prometheus \
               check config /etc/prometheus/prometheus.yml < /dev/null
-            docker compose run --rm --no-deps -T caddy \
-              caddy validate --config /etc/caddy/Caddyfile < /dev/null
+            nginx_image=$(docker compose config --images | grep nginx)
+            docker run --rm --add-host grafana:127.0.0.1 -e MONITORING_HOST="$MONITORING_HOST" \
+              -v /srv/whoknows/monitoring/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro \
+              -v /etc/letsencrypt:/etc/letsencrypt:ro \
+              "$nginx_image" nginx -t
 
             docker compose up -d --remove-orphans < /dev/null
-            # prometheus.yml, the Grafana provisioning and the Caddyfile are mounted files:
+            # prometheus.yml, the Grafana provisioning and the nginx template are mounted files:
             # restart so a changed file is read (same reason as the nginx restart on the site VM)
-            docker compose restart prometheus grafana caddy < /dev/null
+            docker compose restart prometheus grafana nginx < /dev/null
 
             # Remove old images no container uses, so the VM disk does not fill up
             docker image prune -f
 
-      # Two checks, from the monitoring VM itself: Grafana answers over HTTPS through Caddy, and
+      # Two checks, from the monitoring VM itself: Grafana answers over HTTPS through nginx, and
       # Prometheus reaches the app's metrics on the site VM (up == 1). The second one proves the
       # whole path: internet, the site's nginx, the /metrics rule and the app.
       - name: Check that Grafana answers and Prometheus reaches the site

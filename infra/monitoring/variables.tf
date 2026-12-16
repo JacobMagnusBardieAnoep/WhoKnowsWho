@@ -11,7 +11,7 @@ variable "prefix" {
 }
 
 variable "instance_type" {
-  description = "The VM size. t3.micro has 2 burstable vCPUs and 1 GiB of memory, enough for Prometheus, Grafana and Caddy"
+  description = "The VM size. t3.micro has 2 burstable vCPUs and 1 GiB of memory, enough for Prometheus, Grafana and nginx"
   type        = string
   default     = "t3.micro"
 }

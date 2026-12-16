@@ -1,4 +1,4 @@
-# The monitoring VM on AWS: Prometheus, Grafana and Caddy (compose.monitoring.yaml).
+# The monitoring VM on AWS: Prometheus, Grafana and nginx (compose.monitoring.yaml).
 # See Docs/monitoring/monitoring_vm.md for how to use this and how the pieces fit together.
 
 terraform {
@@ -34,7 +34,7 @@ data "aws_vpc" "default" {
   default = true
 }
 
-# The firewall. Inbound: HTTP and HTTPS for Grafana (Caddy needs port 80 to get its
+# The firewall. Inbound: HTTP and HTTPS for Grafana (certbot needs port 80 to get the
 # certificate), and SSH. Everything else, Prometheus (9090) and Grafana's own port (3000)
 # included, is closed.
 resource "aws_security_group" "monitoring" {
@@ -47,7 +47,7 @@ resource "aws_vpc_security_group_ingress_rule" "web" {
   for_each = toset(["80", "443"])
 
   security_group_id = aws_security_group.monitoring.id
-  description       = "Grafana through Caddy"
+  description       = "Grafana through nginx"
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
   from_port         = tonumber(each.value)
