@@ -179,6 +179,8 @@ reads `© 2009`.
 Vim swap files (`.app.py.swn`, `.app.py.swo`) and `app.py.bak` were committed
 alongside the source.
 
+**Fixed:** the files were removed in #174.
+
 ---
 
 ## How this was reviewed
