@@ -1,4 +1,4 @@
-name: Deploy to Azure VM
+name: Deploy to production
 
 on:
   push:
@@ -16,6 +16,9 @@ permissions: {}
 env:
   # ghcr.io requires a lowercase image name
   IMAGE: ghcr.io/jacobmagnusbardieanoep/whoknows
+  # Public name of the monitoring VM (Docs/monitoring/monitoring_vm.md): a DNS A record to its
+  # fixed IP. The same name is in nginx.conf (the /grafana redirect).
+  MONITORING_HOST: grafana.whoknows.swag.dk
 
 jobs:
   build-and-deploy:
@@ -76,15 +79,20 @@ jobs:
             -t ${{ env.IMAGE }}:${{ github.sha }} \
             ${{ env.IMAGE }}:${{ steps.source.outputs.sha }}
 
-      # compose.yaml, nginx.conf and monitoring/ are the source of truth for the stack, so copy
-      # them on every deploy. The containers mount these files from the same directory.
+      # ==========================================================================================
+      # Site VM (Azure): nginx, the app and PostgreSQL, from compose.server.yaml. Prometheus and
+      # Grafana run on the monitoring VM, which the deploy-monitoring job below deploys.
+      # ==========================================================================================
+
+      # The compose files and nginx.conf are the source of truth for the stack, so copy them on
+      # every deploy. The containers mount these files from the same directory.
       - name: Copy compose files to the VM
         uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          source: "compose.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,scripts/migrate-sqlite-to-postgres.sh,scripts/run-scraper.sh,monitoring"
+          source: "compose.yaml,compose.server.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,scripts/migrate-sqlite-to-postgres.sh,scripts/run-scraper.sh"
           target: /srv/whoknows
 
       # GitHub secrets are the source of truth for the app's .env, so rewrite it on every deploy
@@ -94,13 +102,12 @@ jobs:
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           SESSION_HASH_KEY: ${{ secrets.SESSION_HASH_KEY }}
-          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          envs: SESSION_HASH_KEY,GRAFANA_ADMIN_PASSWORD,POSTGRES_PASSWORD
+          envs: SESSION_HASH_KEY,POSTGRES_PASSWORD
           script: |
             set -e
             # New files are readable by the owner only
@@ -117,18 +124,15 @@ jobs:
             test -n "$POSTGRES_PASSWORD"
             case "$POSTGRES_PASSWORD" in *[!A-Za-z0-9_-]*) echo "POSTGRES_PASSWORD may only contain A-Z a-z 0-9 _ -" >&2; exit 1;; esac
 
-            # Write to a temp file and swap it in, so .env is never half-written
-            printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD" > .env.new
+            # .env is both compose's own .env and the app's env_file (the app ignores the
+            # variables it does not use). COMPOSE_FILE makes every `docker compose` command in
+            # this folder use this VM's file, also the backup and scraper scripts and commands
+            # typed by hand. Write to a temp file and swap it in, so .env is never half-written.
+            {
+              printf "COMPOSE_FILE=compose.server.yaml\nENV_FILE=/srv/whoknows/.env\n"
+              printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD"
+            } > .env.new
             mv .env.new .env
-
-            # Grafana is public, so it must never start with the default admin/admin. Single quotes
-            # stop compose from reading $ in the password, so the password can't contain a '.
-            # Grafana only reads it on its first start; after that it lives in the grafana-data
-            # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
-            test -n "$GRAFANA_ADMIN_PASSWORD"
-            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
-            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://whoknows.swag.dk/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" > grafana.env.new
-            mv grafana.env.new grafana.env
 
       # The database lives in the postgres-data volume and the secrets in /srv/whoknows/.env, so
       # replacing the app container keeps all data and sessions.
@@ -160,9 +164,9 @@ jobs:
             # Validate nginx.conf in a throwaway container BEFORE compose touches anything. If
             # this deploy recreates nginx (e.g. a new image tag), an invalid config would leave
             # the new container restart-looping and port 80 down. --add-host stands in for the "app"
-            # and "grafana" upstreams, which nginx -t must resolve but which may not be running yet.
+            # upstream, which nginx -t must resolve but which may not be running yet.
             nginx_image=$(docker compose config --images | grep nginx)
-            docker run --rm --add-host app:127.0.0.1 --add-host grafana:127.0.0.1 \
+            docker run --rm --add-host app:127.0.0.1 \
               -v /srv/whoknows/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z \
               -v /etc/letsencrypt:/etc/letsencrypt:ro \
               "$nginx_image" nginx -t
@@ -182,6 +186,8 @@ jobs:
             # never started, and the site down.
             docker compose run --rm -T migrate < /dev/null
 
+            # --remove-orphans also removes the containers of services that are no longer in this
+            # VM's compose file
             docker compose up -d --no-build --remove-orphans
 
             # Make nginx use the nginx.conf from this deploy. A reload is not enough when the
@@ -219,12 +225,123 @@ jobs:
             docker compose logs --tail 30
             exit 1
 
+  # ============================================================================================
+  # Monitoring VM (AWS, created by infra/monitoring): Prometheus, Grafana and nginx, from
+  # compose.monitoring.yaml. It runs after the site VM, because Prometheus fetches the app's
+  # metrics through the site's nginx, and the check at the end waits for that to work.
+  # ============================================================================================
+  deploy-monitoring:
+    needs: build-and-deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # Grafana is public, so it must never start with the default admin/admin. Single quotes
+      # stop compose from reading $ in the password, so the password can't contain a '.
+      # Grafana only reads it on its first start; after that it lives in the grafana-data
+      # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
+      - name: Write .env and grafana.env on the monitoring VM
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        with:
+          host: ${{ secrets.MONITORING_VM_HOST }}
+          username: ${{ secrets.MONITORING_VM_USER }}
+          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
+          envs: GRAFANA_ADMIN_PASSWORD,MONITORING_HOST
+          script: |
+            set -e
+            # New files are readable by the owner only
+            umask 077
+            cd /srv/whoknows
+
+            test -n "$MONITORING_HOST"
+            test -n "$GRAFANA_ADMIN_PASSWORD"
+            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
+
+            # Write to temp files and swap them in, so neither file is ever half-written.
+            # COMPOSE_FILE makes every `docker compose` command in this folder use this VM's file.
+            printf "COMPOSE_FILE=compose.monitoring.yaml\nMONITORING_HOST=%s\n" "$MONITORING_HOST" > .env.new
+            mv .env.new .env
+            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://%s/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" "$MONITORING_HOST" > grafana.env.new
+            mv grafana.env.new grafana.env
+
+      - name: Copy compose files to the monitoring VM
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
+        with:
+          host: ${{ secrets.MONITORING_VM_HOST }}
+          username: ${{ secrets.MONITORING_VM_USER }}
+          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
+          source: "compose.yaml,compose.monitoring.yaml,monitoring"
+          target: /srv/whoknows
+
+      - name: Start the stack on the monitoring VM
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.MONITORING_VM_HOST }}
+          username: ${{ secrets.MONITORING_VM_USER }}
+          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
+          envs: MONITORING_HOST
+          script: |
+            set -e
+            cd /srv/whoknows
+            docker compose pull --quiet < /dev/null
+
+            # nginx does not start without its certificate. This asks Let's Encrypt for one on
+            # the first deploy and when the VM gets a new name; otherwise it does nothing.
+            bash monitoring/get-certificate.sh "$MONITORING_HOST" < /dev/null
+
+            # Check the two config files in throwaway containers BEFORE anything is restarted, so
+            # a mistake in them fails the deploy here and the running stack keeps its old config.
+            # --add-host stands in for the "grafana" upstream, as for "app" on the site VM.
+            docker compose run --rm --no-deps -T --entrypoint promtool prometheus \
+              check config /etc/prometheus/prometheus.yml < /dev/null
+            nginx_image=$(docker compose config --images | grep nginx)
+            docker run --rm --add-host grafana:127.0.0.1 -e MONITORING_HOST="$MONITORING_HOST" \
+              -v /srv/whoknows/monitoring/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro \
+              -v /etc/letsencrypt:/etc/letsencrypt:ro \
+              "$nginx_image" nginx -t
+
+            docker compose up -d --remove-orphans < /dev/null
+            # prometheus.yml, the Grafana provisioning and the nginx template are mounted files:
+            # restart so a changed file is read (same reason as the nginx restart on the site VM)
+            docker compose restart prometheus grafana nginx < /dev/null
+
+            # Remove old images no container uses, so the VM disk does not fill up
+            docker image prune -f
+
+      # Two checks, from the monitoring VM itself: Grafana answers over HTTPS through nginx, and
+      # Prometheus reaches the app's metrics on the site VM (up == 1). The second one proves the
+      # whole path: internet, the site's nginx, the /metrics rule and the app.
+      - name: Check that Grafana answers and Prometheus reaches the site
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.MONITORING_VM_HOST }}
+          username: ${{ secrets.MONITORING_VM_USER }}
+          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
+          envs: MONITORING_HOST
+          script: |
+            cd /srv/whoknows
+            for i in $(seq 1 30); do
+              if curl -fsS -o /dev/null --resolve "$MONITORING_HOST:443:127.0.0.1" "https://$MONITORING_HOST/grafana/api/health" &&
+                 curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22whoknows%22%7D' | grep -q '"1"\]'; then
+                exit 0
+              fi
+              sleep 2
+            done
+            curl -sS 'http://127.0.0.1:9090/api/v1/targets?state=active' | head -c 1000
+            docker compose logs --tail 30 < /dev/null
+            exit 1
+
   # Tags and publishes a GitHub Release for every release PR merged into main.
   # The version comes from the PR title ("release: vX.Y.Z", see
   # Docs/conventions_contract/releases_and_versioning.md), and it only runs once the
-  # deploy succeeded, so a release always means "this is what runs on the VM".
+  # deploys of both VMs succeeded, so a release always means "this is what runs in production".
   release:
-    needs: build-and-deploy
+    needs: [build-and-deploy, deploy-monitoring]
     runs-on: ubuntu-latest
     permissions:
       contents: write      # create the tag and the release

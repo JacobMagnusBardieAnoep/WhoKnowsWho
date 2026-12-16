@@ -5,7 +5,7 @@ The app counts a few things in memory and serves the current totals at `/metrics
 ## Where the endpoints are
 
 - `GET /health` on the site's port (8080). Returns `200 {"status":"ok"}` when the app runs and the database answers, and `503` when the database doesn't. It is public, so Postman or an uptime check can use it.
-- `GET /metrics` on its own port, `9091` (set with `METRICS_ADDR`). `compose.yaml` does not publish 9091 at all (and 8080 only on the VM's localhost; outside traffic goes through nginx), so only containers on the same Docker network can reach it. That keeps the metrics private even if nginx or the port bindings change. Prometheus runs on that network and scrapes it there; [prometheus_grafana.md](prometheus_grafana.md) describes the setup.
+- `GET /metrics` on its own port, `9091` (set with `METRICS_ADDR`). `compose.yaml` does not publish 9091 at all (and 8080 only on the VM's localhost; outside traffic goes through nginx), so the app's port itself is only reachable from containers on the same Docker network. Locally Prometheus runs on that network and scrapes it there. In production Prometheus runs on the monitoring VM and fetches `https://whoknows.swag.dk/metrics`: nginx passes that one path on to port 9091, for the monitoring VM's IP only, and answers 403 to everyone else. [prometheus_grafana.md](prometheus_grafana.md) and [monitoring_vm.md](monitoring_vm.md) explain the setup.
 
 ## What we measure and why
 

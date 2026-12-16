@@ -1,0 +1,45 @@
+# Production stack for the monitoring VM (AWS, created by infra/monitoring): Prometheus, Grafana
+# and nginx. The services are taken from compose.yaml (extends); this file only changes what
+# differs when the app runs on another VM. See Docs/monitoring/monitoring_vm.md.
+#
+# On the VM the deploy workflow writes COMPOSE_FILE=compose.monitoring.yaml and MONITORING_HOST
+# into .env, so plain `docker compose ...` commands there use this file.
+services:
+  prometheus:
+    extends:
+      file: compose.yaml
+      service: prometheus
+    # The app is on the site VM: Prometheus fetches its metrics over HTTPS, through that VM's
+    # nginx (monitoring/prometheus.production.yml), instead of over a compose network
+    volumes: !override
+      - ./monitoring/prometheus.production.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on: !reset []
+
+  grafana:
+    extends:
+      file: compose.yaml
+      service: grafana
+
+  # Serves Grafana to the internet over HTTPS. Same image as the site's nginx, with this VM's
+  # own config and certificate. certbot on the VM gets and renews the certificate
+  # (monitoring/get-certificate.sh).
+  nginx:
+    extends:
+      file: compose.yaml
+      service: nginx
+    environment:
+      MONITORING_HOST: ${MONITORING_HOST:?set MONITORING_HOST to the public name of this VM}
+    volumes: !override
+      # The image fills MONITORING_HOST into the template when the container starts
+      - ./monitoring/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - /etc/letsencrypt/live/${MONITORING_HOST}:/etc/letsencrypt/live/${MONITORING_HOST}:ro
+      - /etc/letsencrypt/archive/${MONITORING_HOST}:/etc/letsencrypt/archive/${MONITORING_HOST}:ro
+      # certbot (webroot mode, on the VM) writes ACME challenge files here; nginx serves them
+      - /var/www/certbot:/var/www/certbot:ro
+    depends_on: !override
+      - grafana
+
+volumes:
+  prometheus-data:
+  grafana-data:

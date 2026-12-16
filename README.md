@@ -64,7 +64,7 @@ On the VM the port is bound to localhost only; all outside traffic goes through 
 
 ## Deployment
 
-Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) takes the image that was built and tested on `dev`, copies `compose.yaml` and its config files to the Azure VM, and starts the stack there with Docker Compose. The PostgreSQL data lives in the `postgres-data` volume on the VM and persists across deploys. It is backed up every night ([`Docs/database/postgres_migration.md`](Docs/database/postgres_migration.md) explains the backups and the move from SQLite).
+Pushing to `main` deploys automatically: [`deploy.yaml`](.github/workflows/deploy.yaml) takes the image that was built and tested on `dev`, copies the compose files and their config files to the Azure VM, and starts the site there with Docker Compose (`compose.server.yaml`: nginx with HTTPS, the app and PostgreSQL). Prometheus and Grafana run on a second VM on AWS (`compose.monitoring.yaml`), created with Terraform in [`infra/monitoring`](infra/monitoring) and deployed by the same workflow; [`Docs/monitoring/monitoring_vm.md`](Docs/monitoring/monitoring_vm.md) explains that setup. The PostgreSQL data lives in the `postgres-data` volume on the VM and persists across deploys. It is backed up every night ([`Docs/database/postgres_migration.md`](Docs/database/postgres_migration.md) explains the backups and the move from SQLite).
 
 Pull requests and pushes to `dev`/`main` run [`ci.yaml`](.github/workflows/ci.yaml) (build, vet, test, lint).
 
