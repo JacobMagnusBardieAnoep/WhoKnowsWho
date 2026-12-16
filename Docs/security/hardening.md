@@ -9,7 +9,8 @@ Based on GitHub's [security hardening for GitHub Actions](https://docs.github.co
 | What | Where | Why |
 |---|---|---|
 | Least-privilege tokens | `permissions:` in every workflow; `deploy.yaml` starts from `permissions: {}` and each job asks for what it needs | A step that is tricked into running other code can only do what the token allows |
-| Third-party actions pinned to a commit SHA, with the version as a comment | `uses:` lines in `.github/workflows/` | A tag can be moved to other code, a SHA cannot. The `appleboy/*` actions receive the VM's SSH key, so they matter most |
+| Third-party actions pinned to a commit SHA, with the version as a comment | `uses:` lines in `.github/workflows/` | A tag can be moved to other code, a SHA cannot |
+| The VMs' SSH keys are only handed to OpenSSH on the runner, never to a third-party action | the `Set up SSH to ...` steps in `deploy.yaml` and `scrape.yaml` | Copying and running scripts on the VMs is plain `ssh` and `tar`, so no outside code ever holds a key that logs in to production. Secrets for the VM go over the SSH connection's stdin, so they are not in the VM's process list |
 | Pins kept up to date | `github-actions` in `.github/dependabot.yml` | Dependabot updates the SHA and the version comment together, so pinning does not mean falling behind |
 | No untrusted input inside `run:` scripts | `release-check.yaml` passes the PR title through `env:` | Text an outsider controls must not become part of a shell script |
 

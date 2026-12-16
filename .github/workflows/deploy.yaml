@@ -84,146 +84,178 @@ jobs:
       # Grafana run on the monitoring VM, which the deploy-monitoring job below deploys.
       # ==========================================================================================
 
+      # Plain OpenSSH on the runner, no third-party action: after this step `ssh site` reaches the
+      # VM. The host key is the one the VM presents now; StrictHostKeyChecking makes every later
+      # step fail if a different key shows up. The runner, key file included, is thrown away
+      # after the job.
+      #
+      # The steps below read the script between the EOF lines into $script and send it as the
+      # ssh command, so it runs in the VM user's shell (bash) and its exit code fails the step.
+      # Values the script needs go on the connection's stdin, not into the command, so they
+      # never show up in the VM's process list.
+      - name: Set up SSH to the VM
+        env:
+          SSH_HOST: ${{ secrets.AZURE_VM_HOST }}
+          SSH_USER: ${{ secrets.AZURE_VM_USER }}
+          SSH_KEY: ${{ secrets.AZURE_VM_SSH_KEY }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/site.key
+          ssh-keyscan -T 30 "$SSH_HOST" > ~/.ssh/known_hosts 2> /dev/null || true
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "::error::No SSH answer from the VM - is it running?"
+            exit 1
+          fi
+          cat > ~/.ssh/config <<EOF
+          Host site
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/site.key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 30
+            ServerAliveInterval 15
+            ServerAliveCountMax 4
+          EOF
+
       # The compose files and nginx.conf are the source of truth for the stack, so copy them on
       # every deploy. The containers mount these files from the same directory.
       - name: Copy compose files to the VM
-        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
-        with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          source: "compose.yaml,compose.server.yaml,nginx.conf,migrations,scripts/backup-db.sh,scripts/whoknows-backup.cron,scripts/migrate-sqlite-to-postgres.sh,scripts/run-scraper.sh"
-          target: /srv/whoknows
+        run: |
+          set -o pipefail
+          tar -czf - compose.yaml compose.server.yaml nginx.conf migrations scripts/backup-db.sh scripts/whoknows-backup.cron scripts/migrate-sqlite-to-postgres.sh scripts/run-scraper.sh |
+            ssh site 'mkdir -p /srv/whoknows && tar -xzf - -C /srv/whoknows'
 
       # GitHub secrets are the source of truth for the app's .env, so rewrite it on every deploy
       # instead of editing it by hand on the VM. The checks run before anything is written, so a
       # missing or invalid secret fails the deploy here, before compose touches the running stack.
       - name: Write .env on the VM
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           SESSION_HASH_KEY: ${{ secrets.SESSION_HASH_KEY }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-        with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          envs: SESSION_HASH_KEY,POSTGRES_PASSWORD
-          script: |
-            set -e
-            # New files are readable by the owner only
-            umask 077
-            cd /srv/whoknows
+        run: |
+          IFS= read -r -d '' script <<'EOF' || true
+          # The values come on stdin, so they never show up in the VM's process list
+          IFS= read -r SESSION_HASH_KEY
+          IFS= read -r POSTGRES_PASSWORD
+          exec < /dev/null
+          set -e
+          # New files are readable by the owner only
+          umask 077
+          cd /srv/whoknows
 
-            # Fail if the secret is missing or not valid base64 (the app decodes it at startup)
-            test -n "$SESSION_HASH_KEY"
-            printf '%s' "$SESSION_HASH_KEY" | base64 -d > /dev/null
+          # Fail if the secret is missing or not valid base64 (the app decodes it at startup)
+          test -n "$SESSION_HASH_KEY"
+          printf '%s' "$SESSION_HASH_KEY" | base64 -d > /dev/null
 
-            # Password of the compose db service. compose puts it inside the app's DATABASE_URL,
-            # so only URL-safe characters are allowed. Postgres only reads it when the
-            # postgres-data volume is first created; changing the secret later needs ALTER USER.
-            test -n "$POSTGRES_PASSWORD"
-            case "$POSTGRES_PASSWORD" in *[!A-Za-z0-9_-]*) echo "POSTGRES_PASSWORD may only contain A-Z a-z 0-9 _ -" >&2; exit 1;; esac
+          # Password of the compose db service. compose puts it inside the app's DATABASE_URL,
+          # so only URL-safe characters are allowed. Postgres only reads it when the
+          # postgres-data volume is first created; changing the secret later needs ALTER USER.
+          test -n "$POSTGRES_PASSWORD"
+          case "$POSTGRES_PASSWORD" in *[!A-Za-z0-9_-]*) echo "POSTGRES_PASSWORD may only contain A-Z a-z 0-9 _ -" >&2; exit 1;; esac
 
-            # .env is both compose's own .env and the app's env_file (the app ignores the
-            # variables it does not use). COMPOSE_FILE makes every `docker compose` command in
-            # this folder use this VM's file, also the backup and scraper scripts and commands
-            # typed by hand. Write to a temp file and swap it in, so .env is never half-written.
-            {
-              printf "COMPOSE_FILE=compose.server.yaml\nENV_FILE=/srv/whoknows/.env\n"
-              printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD"
-            } > .env.new
-            mv .env.new .env
+          # .env is both compose's own .env and the app's env_file (the app ignores the
+          # variables it does not use). COMPOSE_FILE makes every `docker compose` command in
+          # this folder use this VM's file, also the backup and scraper scripts and commands
+          # typed by hand. Write to a temp file and swap it in, so .env is never half-written.
+          {
+            printf "COMPOSE_FILE=compose.server.yaml\nENV_FILE=/srv/whoknows/.env\n"
+            printf "SESSION_HASH_KEY=%s\nCOOKIE_SECURE=true\nPOSTGRES_PASSWORD=%s\n" "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD"
+          } > .env.new
+          mv .env.new .env
+          EOF
+          printf '%s\n' "$SESSION_HASH_KEY" "$POSTGRES_PASSWORD" | ssh site "$script"
 
       # The database lives in the postgres-data volume and the secrets in /srv/whoknows/.env, so
       # replacing the app container keeps all data and sessions.
       - name: Start the stack on the VM
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
-        with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          script: |
-            set -e
-            cd /srv/whoknows
+        # appleboy/ssh-action stopped a script after 10 minutes; plain ssh has no limit of its own
+        timeout-minutes: 10
+        run: |
+          IFS= read -r -d '' script <<'EOF' || true
+          set -e
+          cd /srv/whoknows
 
-            # Run the exact image promoted in this workflow, not whatever "latest" points to
-            export APP_IMAGE=${{ env.IMAGE }}:${{ github.sha }}
-            export ENV_FILE=/srv/whoknows/.env
-            export DATA_MOUNT=/srv/whoknows/data
+          # Run the exact image promoted in this workflow, not whatever "latest" points to
+          export APP_IMAGE=${{ env.IMAGE }}:${{ github.sha }}
+          export ENV_FILE=/srv/whoknows/.env
+          export DATA_MOUNT=/srv/whoknows/data
 
-            # The data dir holds the old SQLite database, which is kept as the way back after
-            # the move to PostgreSQL. The container runs as uid/gid 10001 (see Dockerfile) and
-            # the previous release can only open the file if that user owns it.
-            sudo mkdir -p "$DATA_MOUNT"
-            sudo chown -R 10001:10001 "$DATA_MOUNT"
-            # Install the backup job from the repo, so the VM does not depend on hand-made cron lines
-            sudo install -m 755 /srv/whoknows/scripts/backup-db.sh /usr/local/bin/backup-db.sh
-            sudo install -m 644 -o root -g root /srv/whoknows/scripts/whoknows-backup.cron /etc/cron.d/whoknows-backup
-            docker compose pull app
+          # The data dir holds the old SQLite database, which is kept as the way back after
+          # the move to PostgreSQL. The container runs as uid/gid 10001 (see Dockerfile) and
+          # the previous release can only open the file if that user owns it.
+          sudo mkdir -p "$DATA_MOUNT"
+          sudo chown -R 10001:10001 "$DATA_MOUNT"
+          # Install the backup job from the repo, so the VM does not depend on hand-made cron lines
+          sudo install -m 755 /srv/whoknows/scripts/backup-db.sh /usr/local/bin/backup-db.sh
+          sudo install -m 644 -o root -g root /srv/whoknows/scripts/whoknows-backup.cron /etc/cron.d/whoknows-backup
+          docker compose pull app
 
-            # Validate nginx.conf in a throwaway container BEFORE compose touches anything. If
-            # this deploy recreates nginx (e.g. a new image tag), an invalid config would leave
-            # the new container restart-looping and port 80 down. --add-host stands in for the "app"
-            # upstream, which nginx -t must resolve but which may not be running yet.
-            nginx_image=$(docker compose config --images | grep nginx)
-            docker run --rm --add-host app:127.0.0.1 \
-              -v /srv/whoknows/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z \
-              -v /etc/letsencrypt:/etc/letsencrypt:ro \
-              "$nginx_image" nginx -t
+          # Validate nginx.conf in a throwaway container BEFORE compose touches anything. If
+          # this deploy recreates nginx (e.g. a new image tag), an invalid config would leave
+          # the new container restart-looping and port 80 down. --add-host stands in for the "app"
+          # upstream, which nginx -t must resolve but which may not be running yet.
+          nginx_image=$(docker compose config --images | grep nginx)
+          docker run --rm --add-host app:127.0.0.1 \
+            -v /srv/whoknows/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z \
+            -v /etc/letsencrypt:/etc/letsencrypt:ro \
+            "$nginx_image" nginx -t
 
-            # Remove the old standalone container (from before compose) so it frees port 8080
-            docker rm -f whoknows || true
+          # Remove the old standalone container (from before compose) so it frees port 8080
+          docker rm -f whoknows || true
 
-            # One-off move from SQLite to PostgreSQL (Docs/database/postgres_migration.md). While
-            # PostgreSQL has no users, the script stops the old app and copies the users and
-            # pages across; on every later deploy it does nothing. If the copy fails, it starts
-            # the old app again and the deploy stops here, with the site still on SQLite.
-            bash scripts/migrate-sqlite-to-postgres.sh "$DATA_MOUNT/whoknows.db"
+          # One-off move from SQLite to PostgreSQL (Docs/database/postgres_migration.md). While
+          # PostgreSQL has no users, the script stops the old app and copies the users and
+          # pages across; on every later deploy it does nothing. If the copy fails, it starts
+          # the old app again and the deploy stops here, with the site still on SQLite.
+          bash scripts/migrate-sqlite-to-postgres.sh "$DATA_MOUNT/whoknows.db"
 
-            # Apply new database migrations (migrations/apply.sh) before anything is replaced.
-            # If one fails, the deploy stops here with the old app still running. Left to
-            # `compose up` alone, a failed migration leaves the new app container created but
-            # never started, and the site down.
-            docker compose run --rm -T migrate < /dev/null
+          # Apply new database migrations (migrations/apply.sh) before anything is replaced.
+          # If one fails, the deploy stops here with the old app still running. Left to
+          # `compose up` alone, a failed migration leaves the new app container created but
+          # never started, and the site down.
+          docker compose run --rm -T migrate < /dev/null
 
-            # --remove-orphans also removes the containers of services that are no longer in this
-            # VM's compose file
-            docker compose up -d --no-build --remove-orphans
+          # --remove-orphans also removes the containers of services that are no longer in this
+          # VM's compose file
+          docker compose up -d --no-build --remove-orphans
 
-            # Make nginx use the nginx.conf from this deploy. A reload is not enough when the
-            # file changed: the deploy replaces nginx.conf with a new file, and the running
-            # container still has the old one mounted, so it would reload the old config. In that
-            # case restart nginx (about a second of downtime); otherwise reload as before. The
-            # config was validated above, so both are safe.
-            if docker compose exec -T nginx cat /etc/nginx/conf.d/default.conf < /dev/null | cmp -s - nginx.conf; then
-              docker compose exec -T nginx nginx -s reload
-            else
-              docker compose restart nginx
-            fi
+          # Make nginx use the nginx.conf from this deploy. A reload is not enough when the
+          # file changed: the deploy replaces nginx.conf with a new file, and the running
+          # container still has the old one mounted, so it would reload the old config. In that
+          # case restart nginx (about a second of downtime); otherwise reload as before. The
+          # config was validated above, so both are safe.
+          if docker compose exec -T nginx cat /etc/nginx/conf.d/default.conf < /dev/null | cmp -s - nginx.conf; then
+            docker compose exec -T nginx nginx -s reload
+          else
+            docker compose restart nginx
+          fi
 
-            # Remove old images no container uses, so the VM disk does not fill up
-            docker image prune -f
+          # Remove old images no container uses, so the VM disk does not fill up
+          docker image prune -f
+          EOF
+          ssh -n site "$script"
 
       # compose up succeeds as soon as the containers start, even if the app exits a second
       # later (e.g. missing SESSION_HASH_KEY). Wait for it to answer through nginx (port 80), so a
       # broken deploy fails here and the release job below never runs.
       - name: Check that the application responds
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
-        with:
-          host: ${{ secrets.AZURE_VM_HOST }}
-          username: ${{ secrets.AZURE_VM_USER }}
-          key: ${{ secrets.AZURE_VM_SSH_KEY }}
-          script: |
-            cd /srv/whoknows
-            # New SSH session: without this, compose falls back to backend/.env, which does not
-            # exist on the VM, and the logs below may not print.
-            export ENV_FILE=/srv/whoknows/.env
-            for i in $(seq 1 15); do
-              curl -fsS -o /dev/null --resolve whoknows.swag.dk:443:127.0.0.1 https://whoknows.swag.dk/ && exit 0
-              sleep 2
-            done
-            docker compose logs --tail 30
-            exit 1
+        run: |
+          IFS= read -r -d '' script <<'EOF' || true
+          cd /srv/whoknows
+          # New SSH session: without this, compose falls back to backend/.env, which does not
+          # exist on the VM, and the logs below may not print.
+          export ENV_FILE=/srv/whoknows/.env
+          for i in $(seq 1 15); do
+            curl -fsS -o /dev/null --resolve whoknows.swag.dk:443:127.0.0.1 https://whoknows.swag.dk/ && exit 0
+            sleep 2
+          done
+          docker compose logs --tail 30
+          exit 1
+          EOF
+          ssh -n site "$script"
 
   # ============================================================================================
   # Monitoring VM (AWS, created by infra/monitoring): Prometheus, Grafana and nginx, from
@@ -239,102 +271,130 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # The same as "Set up SSH to the VM" in the job above, for the monitoring VM
+      - name: Set up SSH to the monitoring VM
+        env:
+          SSH_HOST: ${{ secrets.MONITORING_VM_HOST }}
+          SSH_USER: ${{ secrets.MONITORING_VM_USER }}
+          SSH_KEY: ${{ secrets.MONITORING_VM_SSH_KEY }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/monitoring.key
+          ssh-keyscan -T 30 "$SSH_HOST" > ~/.ssh/known_hosts 2> /dev/null || true
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "::error::No SSH answer from the monitoring VM - is it running?"
+            exit 1
+          fi
+          cat > ~/.ssh/config <<EOF
+          Host monitoring
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/monitoring.key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 30
+            ServerAliveInterval 15
+            ServerAliveCountMax 4
+          EOF
+
       # Grafana is public, so it must never start with the default admin/admin. Single quotes
       # stop compose from reading $ in the password, so the password can't contain a '.
       # Grafana only reads it on its first start; after that it lives in the grafana-data
       # volume (Docs/monitoring/prometheus_grafana.md explains how to change it).
       - name: Write .env and grafana.env on the monitoring VM
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-        with:
-          host: ${{ secrets.MONITORING_VM_HOST }}
-          username: ${{ secrets.MONITORING_VM_USER }}
-          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
-          envs: GRAFANA_ADMIN_PASSWORD,MONITORING_HOST
-          script: |
-            set -e
-            # New files are readable by the owner only
-            umask 077
-            cd /srv/whoknows
+        run: |
+          IFS= read -r -d '' script <<'EOF' || true
+          # The values come on stdin, so they never show up in the VM's process list
+          IFS= read -r GRAFANA_ADMIN_PASSWORD
+          IFS= read -r MONITORING_HOST
+          exec < /dev/null
+          set -e
+          # New files are readable by the owner only
+          umask 077
+          cd /srv/whoknows
 
-            test -n "$MONITORING_HOST"
-            test -n "$GRAFANA_ADMIN_PASSWORD"
-            case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
+          test -n "$MONITORING_HOST"
+          test -n "$GRAFANA_ADMIN_PASSWORD"
+          case "$GRAFANA_ADMIN_PASSWORD" in *"'"*) echo "GRAFANA_ADMIN_PASSWORD must not contain '" >&2; exit 1;; esac
 
-            # Write to temp files and swap them in, so neither file is ever half-written.
-            # COMPOSE_FILE makes every `docker compose` command in this folder use this VM's file.
-            printf "COMPOSE_FILE=compose.monitoring.yaml\nMONITORING_HOST=%s\n" "$MONITORING_HOST" > .env.new
-            mv .env.new .env
-            printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://%s/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" "$MONITORING_HOST" > grafana.env.new
-            mv grafana.env.new grafana.env
+          # Write to temp files and swap them in, so neither file is ever half-written.
+          # COMPOSE_FILE makes every `docker compose` command in this folder use this VM's file.
+          printf "COMPOSE_FILE=compose.monitoring.yaml\nMONITORING_HOST=%s\n" "$MONITORING_HOST" > .env.new
+          mv .env.new .env
+          printf "GF_SECURITY_ADMIN_PASSWORD='%s'\nGF_SERVER_ROOT_URL=https://%s/grafana/\n" "$GRAFANA_ADMIN_PASSWORD" "$MONITORING_HOST" > grafana.env.new
+          mv grafana.env.new grafana.env
+          EOF
+          printf '%s\n' "$GRAFANA_ADMIN_PASSWORD" "$MONITORING_HOST" | ssh monitoring "$script"
 
       - name: Copy compose files to the monitoring VM
-        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
-        with:
-          host: ${{ secrets.MONITORING_VM_HOST }}
-          username: ${{ secrets.MONITORING_VM_USER }}
-          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
-          source: "compose.yaml,compose.monitoring.yaml,monitoring"
-          target: /srv/whoknows
+        run: |
+          set -o pipefail
+          tar -czf - compose.yaml compose.monitoring.yaml monitoring |
+            ssh monitoring 'mkdir -p /srv/whoknows && tar -xzf - -C /srv/whoknows'
 
       - name: Start the stack on the monitoring VM
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
-        with:
-          host: ${{ secrets.MONITORING_VM_HOST }}
-          username: ${{ secrets.MONITORING_VM_USER }}
-          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
-          envs: MONITORING_HOST
-          script: |
-            set -e
-            cd /srv/whoknows
-            docker compose pull --quiet < /dev/null
+        # appleboy/ssh-action stopped a script after 10 minutes; plain ssh has no limit of its own
+        timeout-minutes: 10
+        run: |
+          IFS= read -r -d '' script <<'EOF' || true
+          # The values come on stdin, so they never show up in the VM's process list
+          IFS= read -r MONITORING_HOST
+          exec < /dev/null
+          set -e
+          cd /srv/whoknows
+          docker compose pull --quiet < /dev/null
 
-            # nginx does not start without its certificate. This asks Let's Encrypt for one on
-            # the first deploy and when the VM gets a new name; otherwise it does nothing.
-            bash monitoring/get-certificate.sh "$MONITORING_HOST" < /dev/null
+          # nginx does not start without its certificate. This asks Let's Encrypt for one on
+          # the first deploy and when the VM gets a new name; otherwise it does nothing.
+          bash monitoring/get-certificate.sh "$MONITORING_HOST" < /dev/null
 
-            # Check the two config files in throwaway containers BEFORE anything is restarted, so
-            # a mistake in them fails the deploy here and the running stack keeps its old config.
-            # --add-host stands in for the "grafana" upstream, as for "app" on the site VM.
-            docker compose run --rm --no-deps -T --entrypoint promtool prometheus \
-              check config /etc/prometheus/prometheus.yml < /dev/null
-            nginx_image=$(docker compose config --images | grep nginx)
-            docker run --rm --add-host grafana:127.0.0.1 -e MONITORING_HOST="$MONITORING_HOST" \
-              -v /srv/whoknows/monitoring/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro \
-              -v /etc/letsencrypt:/etc/letsencrypt:ro \
-              "$nginx_image" nginx -t
+          # Check the two config files in throwaway containers BEFORE anything is restarted, so
+          # a mistake in them fails the deploy here and the running stack keeps its old config.
+          # --add-host stands in for the "grafana" upstream, as for "app" on the site VM.
+          docker compose run --rm --no-deps -T --entrypoint promtool prometheus \
+            check config /etc/prometheus/prometheus.yml < /dev/null
+          nginx_image=$(docker compose config --images | grep nginx)
+          docker run --rm --add-host grafana:127.0.0.1 -e MONITORING_HOST="$MONITORING_HOST" \
+            -v /srv/whoknows/monitoring/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro \
+            -v /etc/letsencrypt:/etc/letsencrypt:ro \
+            "$nginx_image" nginx -t
 
-            docker compose up -d --remove-orphans < /dev/null
-            # prometheus.yml, the Grafana provisioning and the nginx template are mounted files:
-            # restart so a changed file is read (same reason as the nginx restart on the site VM)
-            docker compose restart prometheus grafana nginx < /dev/null
+          docker compose up -d --remove-orphans < /dev/null
+          # prometheus.yml, the Grafana provisioning and the nginx template are mounted files:
+          # restart so a changed file is read (same reason as the nginx restart on the site VM)
+          docker compose restart prometheus grafana nginx < /dev/null
 
-            # Remove old images no container uses, so the VM disk does not fill up
-            docker image prune -f
+          # Remove old images no container uses, so the VM disk does not fill up
+          docker image prune -f
+          EOF
+          printf '%s\n' "$MONITORING_HOST" | ssh monitoring "$script"
 
       # Two checks, from the monitoring VM itself: Grafana answers over HTTPS through nginx, and
       # Prometheus reaches the app's metrics on the site VM (up == 1). The second one proves the
       # whole path: internet, the site's nginx, the /metrics rule and the app.
       - name: Check that Grafana answers and Prometheus reaches the site
-        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
-        with:
-          host: ${{ secrets.MONITORING_VM_HOST }}
-          username: ${{ secrets.MONITORING_VM_USER }}
-          key: ${{ secrets.MONITORING_VM_SSH_KEY }}
-          envs: MONITORING_HOST
-          script: |
-            cd /srv/whoknows
-            for i in $(seq 1 30); do
-              if curl -fsS -o /dev/null --resolve "$MONITORING_HOST:443:127.0.0.1" "https://$MONITORING_HOST/grafana/api/health" &&
-                 curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22whoknows%22%7D' | grep -q '"1"\]'; then
-                exit 0
-              fi
-              sleep 2
-            done
-            curl -sS 'http://127.0.0.1:9090/api/v1/targets?state=active' | head -c 1000
-            docker compose logs --tail 30 < /dev/null
-            exit 1
+        run: |
+          IFS= read -r -d '' script <<'EOF' || true
+          # The values come on stdin, so they never show up in the VM's process list
+          IFS= read -r MONITORING_HOST
+          exec < /dev/null
+          cd /srv/whoknows
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null --resolve "$MONITORING_HOST:443:127.0.0.1" "https://$MONITORING_HOST/grafana/api/health" &&
+               curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22whoknows%22%7D' | grep -q '"1"\]'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          curl -sS 'http://127.0.0.1:9090/api/v1/targets?state=active' | head -c 1000
+          docker compose logs --tail 30 < /dev/null
+          exit 1
+          EOF
+          printf '%s\n' "$MONITORING_HOST" | ssh monitoring "$script"
 
   # Tags and publishes a GitHub Release for every release PR merged into main.
   # The version comes from the PR title ("release: vX.Y.Z", see
