@@ -1,11 +1,6 @@
 output "public_ip" {
-  description = "The VM's fixed public IP: the address nginx.conf lets read /metrics, and the secret MONITORING_VM_HOST"
+  description = "The VM's fixed public IP: the address nginx.conf lets read /metrics, the DNS A record of the dashboard's name, and the secret MONITORING_VM_HOST"
   value       = aws_eip.monitoring.public_ip
-}
-
-output "sslip_host" {
-  description = "A public name for the VM that needs no DNS record: sslip.io answers with the IP in the name"
-  value       = "${replace(aws_eip.monitoring.public_ip, ".", "-")}.sslip.io"
 }
 
 output "ssh_command" {

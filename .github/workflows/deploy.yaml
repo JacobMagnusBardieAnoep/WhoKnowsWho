@@ -16,9 +16,9 @@ permissions: {}
 env:
   # ghcr.io requires a lowercase image name
   IMAGE: ghcr.io/jacobmagnusbardieanoep/whoknows
-  # Public name of the monitoring VM (Docs/monitoring/monitoring_vm.md). Built from its fixed IP
-  # until the VM gets a name under swag.dk. The same name is in nginx.conf (the /grafana redirect).
-  MONITORING_HOST: 13-62-133-221.sslip.io
+  # Public name of the monitoring VM (Docs/monitoring/monitoring_vm.md): a DNS A record to its
+  # fixed IP. The same name is in nginx.conf (the /grafana redirect).
+  MONITORING_HOST: grafana.whoknows.swag.dk
 
 jobs:
   build-and-deploy:

@@ -4,7 +4,7 @@ Prometheus and Grafana run on their own VM, in another cloud than the site. The 
 app and PostgreSQL) is on the Azure VM. [prometheus_grafana.md](prometheus_grafana.md) explains
 what Prometheus and Grafana do; this page explains where they run and how the two VMs talk.
 
-Public dashboard: https://13-62-133-221.sslip.io/grafana/ (`https://whoknows.swag.dk/grafana`
+Public dashboard: https://grafana.whoknows.swag.dk/grafana/ (`https://whoknows.swag.dk/grafana`
 redirects there).
 
 ## Why on its own VM
@@ -21,7 +21,9 @@ Until v1.0.1 everything ran on the one Azure VM. That had two costs:
 
 Now Prometheus fetches the metrics from outside, over the internet. `up{job="whoknows"}` is 0
 whenever the site VM, its network, nginx or the app does not answer, so it measures what a
-visitor would see.
+visitor would see. The top row of the dashboard shows it: "Site reachable now" (Up or Down),
+"Uptime (selected period)" (the share of fetches that succeeded) and "Site reachable over time"
+(red where a fetch failed).
 
 Why AWS: we had no Azure student credits left for a second VM, and a new AWS account gets
 credits that cover a small VM for six months. The VM is in Stockholm (`eu-north-1`), in the EU
@@ -63,11 +65,12 @@ codes and counts ([metrics.md](metrics.md)).
   reloads nginx, so nothing is set up by hand on this VM. Check:
   `sudo certbot renew --dry-run --run-deploy-hooks` on the VM. Prometheus (9090) and Grafana's
   own port (3000) are not reachable from outside: the VM's firewall only opens 22, 80 and 443.
-- **The name.** Only one of us can add DNS records under `swag.dk`, so the VM's name is built
-  from its IP with [sslip.io](https://sslip.io), which answers `13-62-133-221.sslip.io` with
-  `13.62.133.221`. To move to a name such as `monitoring.whoknows.swag.dk`: add an A record to
-  the IP, then change `MONITORING_HOST` in [`deploy.yaml`](../../.github/workflows/deploy.yaml)
-  and the redirect in `nginx.conf`, and release. The deploy gets the certificate for the new name.
+- **The name.** `grafana.whoknows.swag.dk` is a DNS A record to the VM's fixed IP,
+  `13.62.133.221`. The name is set in two places: `MONITORING_HOST` in
+  [`deploy.yaml`](../../.github/workflows/deploy.yaml) and the redirect in `nginx.conf`. To
+  change it, add the new A record, change both and release: the deploy gets the certificate for
+  the new name. The old name's certificate stays on the VM until it is removed with
+  `sudo certbot delete --cert-name <old name>`.
 
 ## The VM is created with Terraform
 
@@ -80,7 +83,7 @@ cd infra/monitoring
 terraform init
 terraform plan     # shows what would change
 terraform apply
-terraform output   # public_ip, sslip_host, ssh_command
+terraform output   # public_ip, ssh_command
 ```
 
 Terraform reads the AWS access key from the profile in `AWS_PROFILE` (`~/.aws/credentials`), of
@@ -117,10 +120,9 @@ ssh -i ~/.ssh/whoknows-monitoring -L 9090:localhost:9090 ubuntu@13.62.133.221
 
 | If | Then |
 |---|---|
-| The site VM is down | The dashboards still work and show it: no data, and `up` is 0 |
+| The site VM is down | The dashboards still work and show it: "Site reachable now" says Down, and the other graphs have a gap |
 | The monitoring VM is down | The site is not affected. Metrics for that time are lost, because the app only holds the current totals |
-| The monitoring VM gets a new IP | Prometheus gets 403 from `/metrics`. Update `allow` and the redirect in `nginx.conf`, `MONITORING_HOST` in `deploy.yaml` and the secret `MONITORING_VM_HOST` |
-| sslip.io is down | The dashboard's name does not resolve. Scraping goes on, because Prometheus does not use that name |
+| The monitoring VM gets a new IP | Prometheus gets 403 from `/metrics`, and the dashboard's name points nowhere. Update `allow` in `nginx.conf`, the DNS A record and the secret `MONITORING_VM_HOST` |
 
 Not done: no alert is sent when `up` turns 0. We see an outage on the dashboard, not in a
 message.

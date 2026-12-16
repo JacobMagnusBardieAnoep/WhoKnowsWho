@@ -2,7 +2,7 @@
 
 Prometheus fetches the app's metrics every 5 seconds and stores them. Grafana draws them as dashboards. [metrics.md](metrics.md) explains what each metric measures and why.
 
-Public dashboard: https://13-62-133-221.sslip.io/grafana/ (`https://whoknows.swag.dk/grafana` redirects there).
+Public dashboard: https://grafana.whoknows.swag.dk/grafana/ (`https://whoknows.swag.dk/grafana` redirects there).
 
 ## How it fits together
 
