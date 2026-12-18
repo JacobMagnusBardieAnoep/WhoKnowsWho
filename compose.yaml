@@ -123,7 +123,7 @@ services:
   # from the internet. In production Prometheus and Grafana run on their own VM, from
   # compose.monitoring.yaml (Docs/monitoring/monitoring_vm.md).
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
