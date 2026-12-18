@@ -32,7 +32,7 @@ The targets hold for up to 9 requests per second.
 
 We keep the targets low on purpose:
 
-- Everything runs on one Azure VM with no backup server.
+- The app and database run on one Azure VM with no backup server.
 - Every release takes the site down for a few seconds.
 - The database moved to PostgreSQL on 8 December and has not yet handled the simulator's
   traffic. A load test reached 43 requests per second with 95% answered within 134 ms, but only
