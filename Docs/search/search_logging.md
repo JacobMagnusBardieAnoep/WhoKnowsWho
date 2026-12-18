@@ -50,7 +50,7 @@ which only exists on a developer machine.
 ## Size
 
 About 360 searches a day at roughly 100 bytes a row is under 15 MB a year, so there is no
-clean-up job. The table is in the nightly backup like everything else in the database.
+clean-up job. The table is in the database backup like everything else in the database.
 
 ## Before the log existed
 

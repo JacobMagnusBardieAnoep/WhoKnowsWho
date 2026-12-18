@@ -59,7 +59,7 @@ The VM (Standard_B2ats_v2) has 1 GiB of RAM and a 2 GB swap file. Measured with 
 | App | 10 to 20 MB |
 | nginx | under 5 MB |
 
-Grafana is the largest by far. Because part of it sits in swap, the first dashboard request after a quiet period takes about a second, and the site gets slow for a moment when something else needs memory, such as a deploy or the nightly backup.
+Grafana is the largest by far. Because part of it sits in swap, the first dashboard request after a quiet period takes about a second, and the site gets slow for a moment when something else needs memory, such as a deploy or a database backup.
 
 The load test on 2026-12-15 showed how slow (#188). Grafana 13.4.0 had 114 MB in RAM and 111 MB in swap, and ran 15 datasource plugin processes. While the dashboard was open, each 30-second refresh paged Grafana back in and pushed the app and PostgreSQL out to swap. The VM then waited on the disk 86–96% of the time, and every route took up to 30 seconds, `GET /` too. With the dashboard closed, the VM was 97–98% idle.
 

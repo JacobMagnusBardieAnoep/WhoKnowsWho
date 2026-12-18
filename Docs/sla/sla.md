@@ -52,8 +52,8 @@ Times are working hours: Monday to Friday, 09:00–16:00 Danish time.
 Report problems as a [GitHub issue](https://github.com/JacobMagnusBardieAnoep/WhoKnowsWho/issues).
 The Postman monitor e-mails us when the site is down.
 
-The database is backed up every night and backups are kept for 14 days, so at most one day of
-data can be lost.
+The database is backed up every 12 hours and backups are kept for 14 days, so at most 12 hours
+of data can be lost.
 
 ## 4. Security measures
 

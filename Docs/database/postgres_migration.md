@@ -30,7 +30,7 @@ is back on SQLite and PostgreSQL holds no users. Fix the cause and re-run the de
 ## Before the release
 
 - The `POSTGRES_PASSWORD` secret exists in GitHub (letters, digits, `_` and `-` only).
-- The last nightly backup in `/home/azureuser/backups/whoknows` is from today.
+- The newest backup in `/home/azureuser/backups/whoknows` is less than 12 hours old.
 
 ## Check afterwards
 
@@ -58,7 +58,7 @@ would have to register again, so go back early or not at all.
 
 ## Backups
 
-`scripts/backup-db.sh` runs at 03:00 (`scripts/whoknows-backup.cron`). It takes a `pg_dump` of
+`scripts/backup-db.sh` runs at 03:00 and 15:00 (`scripts/whoknows-backup.cron`). It takes a `pg_dump` of
 the `db` service and restores it into a scratch database before it reports success, so every
 backup in the folder has been restored once. A backup without users is rejected. Backups older
 than 14 days are deleted. The files belong to root, hence the `sudo` below.
