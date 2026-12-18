@@ -10,7 +10,7 @@ name: Scrape
 
 on:
   schedule:
-    - cron: "30 4 * * *" # 04:30 UTC, after the nightly database backup at 03:00
+    - cron: "30 4 * * *" # 04:30 UTC, after the 03:00 database backup
   workflow_dispatch:
 
 # No token permissions: the job only uses the VM's SSH secrets

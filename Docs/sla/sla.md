@@ -32,7 +32,7 @@ The targets hold for up to 9 requests per second.
 
 We keep the targets low on purpose:
 
-- Everything runs on one Azure VM with no backup server.
+- The app and database run on one Azure VM with no backup server.
 - Every release takes the site down for a few seconds.
 - The database moved to PostgreSQL on 8 December and has not yet handled the simulator's
   traffic. A load test reached 43 requests per second with 95% answered within 134 ms, but only
@@ -52,8 +52,8 @@ Times are working hours: Monday to Friday, 09:00–16:00 Danish time.
 Report problems as a [GitHub issue](https://github.com/JacobMagnusBardieAnoep/WhoKnowsWho/issues).
 The Postman monitor e-mails us when the site is down.
 
-The database is backed up every night and backups are kept for 14 days, so at most one day of
-data can be lost.
+The database is backed up every 12 hours and backups are kept for 14 days, so at most 12 hours
+of data can be lost.
 
 ## 4. Security measures
 

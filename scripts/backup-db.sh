@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Backs up the PostgreSQL database of the compose db service, and proves the backup works by
-# restoring it into a scratch database. Run nightly by scripts/whoknows-backup.cron.
+# restoring it into a scratch database. Run every 12 hours by scripts/whoknows-backup.cron.
 #
 # Usage: backup-db.sh [backup-dir] [compose-dir]
 #
