@@ -63,7 +63,7 @@ services:
   # exits with an error, the app is not started and `docker compose up` fails. The deploy
   # workflow therefore runs it on its own first, while the old app is still running.
   migrate:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       PGHOST: db
       PGUSER: postgres
@@ -79,7 +79,7 @@ services:
 
   # The app's PostgreSQL database. It starts empty: the migrate service above creates the tables.
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     # Host port 15432, so it does not clash with a Postgres installed on your machine (5432/5433). 127.0.0.1
