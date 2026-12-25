@@ -142,7 +142,7 @@ services:
   # Draws the metrics Prometheus stores. Anyone can view the dashboards, only the admin can
   # change them. See Docs/monitoring/prometheus_grafana.md.
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     env_file:
       # Local defaults (admin/admin, localhost URL), committed
       - monitoring/grafana/defaults.env
